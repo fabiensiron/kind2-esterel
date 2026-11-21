@@ -1,0 +1,8 @@
+-- Parses, but the local signal has an instantaneous causality cycle.
+module Nonconstructive:
+  signal S in
+    present S then
+      emit S
+    end
+  end
+end module

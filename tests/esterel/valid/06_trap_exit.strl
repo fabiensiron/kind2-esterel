@@ -1,0 +1,16 @@
+module TrapExit:
+  input CANCEL;
+  output STEP, DONE;
+
+  trap STOP in
+    (loop
+       present CANCEL then
+         exit STOP
+       end;
+       emit STEP;
+       pause
+     end)
+    ||
+    (pause; emit DONE)
+  end
+end module

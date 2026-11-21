@@ -1,0 +1,3 @@
+module Minimal:
+  nothing
+end module

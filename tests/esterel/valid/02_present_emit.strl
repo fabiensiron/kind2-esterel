@@ -1,0 +1,10 @@
+module PresentEmit:
+  input REQUEST;
+  output GRANTED, DENIED;
+
+  present REQUEST then
+    emit GRANTED
+  else
+    emit DENIED
+  end
+end module

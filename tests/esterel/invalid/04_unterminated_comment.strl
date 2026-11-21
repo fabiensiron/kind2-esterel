@@ -1,0 +1,4 @@
+module UnterminatedComment:
+  /* This comment is never closed.
+  nothing
+end module

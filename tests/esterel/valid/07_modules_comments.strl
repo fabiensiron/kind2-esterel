@@ -1,0 +1,10 @@
+/* A block comment with /* another nested comment */ inside. */
+module First:
+  nothing
+end module
+
+-- Multiple module definitions in a file are supported by the parser.
+module Second:
+  output O;
+  (emit O)
+end module

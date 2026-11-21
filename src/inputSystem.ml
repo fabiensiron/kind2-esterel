@@ -51,6 +51,10 @@ let translate_contracts_lustre = ContractsToProps.translate_file
 
 let read_input_native input_file = Native (NativeInput.of_file input_file)
 
+let read_input_esterel only_parse input_file =
+  Option.map (fun subsystem -> Native subsystem)
+    (EsterelFrontend.of_file ~only_parse input_file)
+
 let read_input_moxi input_file =
   MoxiInput.of_file input_file
   |> Result.map (fun (system_checks, logic) -> Moxi system_checks, logic)

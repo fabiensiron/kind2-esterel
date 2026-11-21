@@ -1,0 +1,5 @@
+(ocamllex esterelLexer)
+
+(menhir
+ (modules esterelParser)
+ (flags --explain))

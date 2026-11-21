@@ -1,0 +1,4 @@
+module UnsupportedAwait:
+  input A;
+  await A
+end module

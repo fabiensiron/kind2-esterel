@@ -3153,21 +3153,23 @@ module Global = struct
 
   (* Input format. *)
   type input_format = [
-    `Lustre | `Horn | `Native
+    `Lustre | `Esterel | `Horn | `Native
   ]
   let input_format_of_string = function
     | "extension" -> `Extension
     | "lustre" -> `Lustre
+    | "esterel" -> `Esterel
     | "horn" -> `Horn
     | "native" -> `Native
     | _ -> raise (Arg.Bad "Bad value for --input_format")
   let string_of_input_format = function
     | `Extension -> "extension"
     | `Lustre -> "lustre"
+    | `Esterel -> "esterel"
     | `Horn -> "horn"
     | `Native -> "native"
   let input_format_values = [
-    `Lustre ; `Native; `Extension
+    `Lustre ; `Esterel ; `Native; `Extension
   ] |> List.map string_of_input_format |> String.concat ", "
   let input_format_default = `Extension
 
@@ -3190,12 +3192,15 @@ module Global = struct
     if !input_format = `Extension then
       if Filename.check_suffix s ".kind2" then
         input_format := `Native
+      else if Filename.check_suffix s ".strl" ||
+              Filename.check_suffix s ".esterel" then
+        input_format := `Esterel
       else input_format := `Lustre
 
   let input_format () =
     match !input_format with
     | `Extension -> `Lustre
-    | (`Lustre | `Native | `Horn) as f -> f
+    | (`Lustre | `Esterel | `Native | `Horn) as f -> f
 
 
   (* Output directory. *)

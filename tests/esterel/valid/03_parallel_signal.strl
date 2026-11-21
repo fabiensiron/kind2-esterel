@@ -1,0 +1,14 @@
+module ParallelSignal:
+  input TRIGGER;
+  output READY;
+
+  signal INTERNAL in
+    (present TRIGGER then
+       emit INTERNAL
+     end)
+    ||
+    (present INTERNAL then
+       emit READY
+     end)
+  end
+end module

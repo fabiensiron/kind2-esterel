@@ -106,10 +106,18 @@ let setup : unit -> any_input = fun () ->
             exit ExitCodes.success
         )
       )
-                   
+      | `Esterel -> (
+          KEvent.log L_debug "Esterel input detected";
+          match InputSystem.read_input_esterel (Flags.only_parse ()) in_file with
+          | Some in_sys -> Input in_sys
+          | None -> (
+              KEvent.log L_note "No parse errors found!";
+              KEvent.terminate_log ();
+              exit ExitCodes.success
+            )
+        )
       | `Native -> KEvent.log L_debug "Native input detected";
                    Input (InputSystem.read_input_native in_file)
-                   
       | `Horn   -> KEvent.log L_fatal "Horn clauses are not supported." ;
                    KEvent.terminate_log () ;
                    exit ExitCodes.error
@@ -125,6 +133,12 @@ let setup : unit -> any_input = fun () ->
   | LustreInput.MainTypeWithoutRealizability msg ->
      KEvent.log L_fatal "Error reading input file '%s': %s" in_file msg ;
      KEvent.terminate_log () ; exit ExitCodes.error
+  | EsterelInput.Error (pos, message) ->
+    KEvent.log L_error "%s" (EsterelInput.format_error (pos, message));
+    KEvent.terminate_log (); exit ExitCodes.parse_error
+  | EsterelTransSys.Not_implemented message ->
+    KEvent.log L_error "%s" message;
+    KEvent.terminate_log (); exit ExitCodes.error
   | Sys_error msg ->
      KEvent.log L_fatal "Error opening input file '%s': %s" in_file msg ;
      KEvent.terminate_log () ; exit ExitCodes.error

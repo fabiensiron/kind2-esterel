@@ -1,0 +1,6 @@
+-- Parses, but an instantaneous loop without a pause is not reactive.
+module InstantaneousLoop:
+  loop
+    nothing
+  end
+end module

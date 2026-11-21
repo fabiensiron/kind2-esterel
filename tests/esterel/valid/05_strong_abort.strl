@@ -1,0 +1,13 @@
+module StrongAbort:
+  input RESET, ENABLE;
+  output ACTIVE;
+
+  abort
+    loop
+      present ENABLE then
+        emit ACTIVE
+      end;
+      pause
+    end
+  when RESET
+end module

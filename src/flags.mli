@@ -160,7 +160,7 @@ val lus_main_const : unit -> string option
 val lus_main_type : unit -> string option
 
 (** Format of input file *)
-type input_format = [ `Lustre | `Horn | `Native ]
+type input_format = [ `Lustre | `Esterel | `Horn | `Native ]
 val input_format : unit -> input_format
 
 (** Output directory for the files Kind 2 generates. *)

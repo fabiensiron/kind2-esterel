@@ -1,0 +1,3 @@
+module TrailingSemicolon:
+  emit O;
+end module

@@ -1,0 +1,11 @@
+module LoopSuspend:
+  input HOLD;
+  output TICK;
+
+  suspend
+    loop
+      emit TICK;
+      pause
+    end
+  when HOLD
+end module

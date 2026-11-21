@@ -39,6 +39,10 @@ exception UnsupportedFileFormat of string
 *)
 val read_input_lustre : bool -> string -> LustreNode.t t option
 
+(** The Esterel frontend currently supports parsing only. Once implemented,
+   its compiler will produce a native SubSystem/TransSys representation. *)
+val read_input_esterel : bool -> string -> TransSys.t t option
+
 (** Translate lustre contracts to properties. *)
 val translate_contracts_lustre : string -> string -> unit
 

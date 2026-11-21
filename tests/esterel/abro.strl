@@ -1,0 +1,11 @@
+module MAIN :
+  input a, b;
+  input r;
+  output o;
+
+  pause;
+  abort
+    loop pause end
+  when r;
+  emit o
+end module
