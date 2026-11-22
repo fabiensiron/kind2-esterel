@@ -1,0 +1,77 @@
+module TokenRing3:
+  input R1, R2, R3;
+  output G1, G2, G3;
+
+  ensures mutual_exclusion:
+    not (
+      (G1 and G2)
+      or (G1 and G3)
+      or (G2 and G3)
+    );
+
+  ensures token_not_lost: G1 or G2 or G3;
+
+  signal P12, P23, P31 in
+
+    (
+      -- Station 1 initially owns the token.
+      loop
+        abort
+          loop
+            emit G1;
+            pause
+          end
+        when R1;
+
+        emit P12;
+
+        abort
+          loop
+            pause
+          end
+        when P31
+      end
+
+      ||
+
+      -- Station 2 waits for the token.
+      loop
+        abort
+          loop
+            pause
+          end
+        when P12;
+
+        abort
+          loop
+            emit G2;
+            pause
+          end
+        when R2;
+
+        emit P23
+      end
+
+      ||
+
+      -- Station 3 waits for the token.
+      loop
+        abort
+          loop
+            pause
+          end
+        when P23;
+
+        abort
+          loop
+            emit G3;
+            pause
+          end
+        when R3;
+
+        emit P31
+      end
+    )
+
+  end
+end module

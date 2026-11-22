@@ -2,4 +2,4 @@
 
 (menhir
  (modules esterelParser)
- (flags --explain))
+ (flags --explain --strict --dump))

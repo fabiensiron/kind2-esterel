@@ -582,7 +582,8 @@ let pp_print_path_pt
     ()
 
   | Native _ ->
-    Format.eprintf "pp_print_path_pt not implemented for native input@.";
+    Model.pp_print_path ppf model;
+      (* Format.eprintf "pp_print_path_pt not implemented for native input@."; *)
     ()
     (* assert false *)
 

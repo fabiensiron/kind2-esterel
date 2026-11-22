@@ -22,6 +22,12 @@ let keyword = function
   | "suspend" -> SUSPEND
   | "when" -> WHEN
   | "abort" -> ABORT
+  | "await" -> AWAIT
+  | "halt" -> HALT
+  | "ensures" -> ENSURES
+  | "not" -> NOT
+  | "or" -> OR
+  | "and" -> AND
   | name -> IDENT name
 }
 

@@ -1,0 +1,14 @@
+module TwoPhase:
+  input A, B;
+  output X, Y;
+
+  ensures exclusive: not (X and Y);
+
+  loop
+    (
+      (present A then emit X end; pause)
+      ||
+      (pause; present B then emit Y end)
+    ); pause
+  end
+end module

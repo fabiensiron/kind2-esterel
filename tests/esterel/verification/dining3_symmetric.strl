@@ -1,0 +1,121 @@
+module Dining3Symmetric:
+  input Start1, Start2, Start3;
+  input Done1, Done2, Done3;
+  output E1, E2, E3;
+  output H1, H2, H3;
+
+  -- Adjacent philosophers must never eat simultaneously.
+  ensures eating_mutex:
+    not ((E1 and E2) or (E2 and E3) or (E3 and E1));
+
+  -- Expected to FAIL: all three can hold a left fork and wait for a right one.
+  ensures no_circular_wait:
+    not (H1 and H2 and H3);
+
+  -- For each fork Fk, T/G/D are take/grant/drop signals.
+  -- F1 is shared by P1 and P3, F2 by P2 and P1, F3 by P3 and P2.
+  signal T1P1, G1P1, D1P1, T1P3, G1P3, D1P3,
+         T2P2, G2P2, D2P2, T2P1, G2P1, D2P1,
+         T3P3, G3P3, D3P3, T3P2, G3P2, D3P2 in
+
+    (
+      -- Philosopher 1: first F1, then F2.
+      loop
+        present Start1 then
+          abort loop emit T1P1; pause end when G1P1;
+          abort loop emit H1; emit T2P1; pause end when G2P1;
+          abort loop emit E1; pause end when Done1;
+          emit D2P1;
+          emit D1P1;
+          pause
+        else
+          pause
+        end
+      end
+
+      ||
+
+      -- Philosopher 2: first F2, then F3.
+      loop
+        present Start2 then
+          abort loop emit T2P2; pause end when G2P2;
+          abort loop emit H2; emit T3P2; pause end when G3P2;
+          abort loop emit E2; pause end when Done2;
+          emit D3P2;
+          emit D2P2;
+          pause
+        else
+          pause
+        end
+      end
+
+      ||
+
+      -- Philosopher 3: first F3, then F1.
+      loop
+        present Start3 then
+          abort loop emit T3P3; pause end when G3P3;
+          abort loop emit H3; emit T1P3; pause end when G1P3;
+          abort loop emit E3; pause end when Done3;
+          emit D1P3;
+          emit D3P3;
+          pause
+        else
+          pause
+        end
+      end
+
+      ||
+
+      -- Fork F1: choose P1 before P3 if both request at once.
+      -- A one-tick delay separates a request from its grant.
+      loop
+        present T1P1 then
+          pause;
+          abort loop emit G1P1; pause end when D1P1
+        else
+          present T1P3 then
+            pause;
+            abort loop emit G1P3; pause end when D1P3
+          else
+            pause
+          end
+        end
+      end
+
+      ||
+
+      -- Fork F2: choose P2 before P1.
+      loop
+        present T2P2 then
+          pause;
+          abort loop emit G2P2; pause end when D2P2
+        else
+          present T2P1 then
+            pause;
+            abort loop emit G2P1; pause end when D2P1
+          else
+            pause
+          end
+        end
+      end
+
+      ||
+
+      -- Fork F3: choose P3 before P2.
+      loop
+        present T3P3 then
+          pause;
+          abort loop emit G3P3; pause end when D3P3
+        else
+          present T3P2 then
+            pause;
+            abort loop emit G3P2; pause end when D3P2
+          else
+            pause
+          end
+        end
+      end
+    )
+  end
+end module

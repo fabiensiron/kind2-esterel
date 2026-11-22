@@ -1,0 +1,119 @@
+module TokenRing5:
+  input R1, R2, R3, R4, R5;
+  output G1, G2, G3, G4, G5;
+
+  ensures mutual_exclusion:
+    not (
+      (G1 and (G2 or G3 or G4 or G5))
+      or (G2 and (G3 or G4 or G5))
+      or (G3 and (G4 or G5))
+      or (G4 and G5)
+    );
+
+  ensures token_not_lost:
+    G1 or G2 or G3 or G4 or G5;
+
+  signal P12, P23, P34, P45, P51 in
+
+    (
+      -- Station 1 initially owns the token.
+      loop
+        abort
+          loop
+            emit G1;
+            pause
+          end
+        when R1;
+
+        emit P12;
+
+        abort
+          loop
+            pause
+          end
+        when P51
+      end
+
+      ||
+
+      -- Station 2
+      loop
+        abort
+          loop
+            pause
+          end
+        when P12;
+
+        abort
+          loop
+            emit G2;
+            pause
+          end
+        when R2;
+
+        emit P23
+      end
+
+      ||
+
+      -- Station 3
+      loop
+        abort
+          loop
+            pause
+          end
+        when P23;
+
+        abort
+          loop
+            emit G3;
+            pause
+          end
+        when R3;
+
+        emit P34
+      end
+
+      ||
+
+      -- Station 4
+      loop
+        abort
+          loop
+            pause
+          end
+        when P34;
+
+        abort
+          loop
+            emit G4;
+            pause
+          end
+        when R4;
+
+        emit P45
+      end
+
+      ||
+
+      -- Station 5
+      loop
+        abort
+          loop
+            pause
+          end
+        when P45;
+
+        abort
+          loop
+            emit G5;
+            pause
+          end
+        when R5;
+
+        emit P51
+      end
+    )
+
+  end
+end module

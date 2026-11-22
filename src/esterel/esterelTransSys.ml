@@ -1,12 +1,517 @@
 (* The conversion boundary between Esterel and Kind 2's native symbolic
-   transition systems. No semantics is implemented by this scaffold. *)
+   transition systems. *)
+
+module Ast = EsterelAst
+module T = Term
+module V = Var
+module SV = StateVar
 
 exception Not_implemented of string
 
-let of_program (_program : EsterelAst.program) : TransSys.t SubSystem.t =
-  (* TODO: Resolve module names and signals, check constructiveness,
-     compile the instantaneous reaction and paused control state, then
-     build Init/Trans/Properties using TransSys and SubSystem. Never
-     substitute a trivially true relation for missing translation. *)
-  raise (Not_implemented
-    "Esterel-to-STS translation is not implemented; use --only_parse true")
+let unsupported message = raise (Not_implemented message)
+
+(* ************************************************************************** *)
+(*                      Environments and Compilation Context                  *)
+(* ************************************************************************** *)
+
+type equation = {
+  lhs : SV.t ;
+  rhs : T.t ;
+}
+
+type register = {
+  state : SV.t ;
+  init  : bool ;
+  next  : T.t ;
+}
+
+type context = {
+  scope : Scope.t;
+  mutable counter : int;
+  mutable equations : equation list ;
+  mutable registers : register list ;
+  mutable wires : SV.t list ;
+}
+
+type signal = { (* ? *)
+  presence : T.t ;
+  is_input : bool ;
+  mutable emissions : T.t list ;
+}
+
+type env = {
+  signals : (string * signal) list ;
+  traps   : string list ;
+}
+
+type control = {
+  go   : T.t ;
+  res  : T.t ;
+  susp : T.t ;
+  kill : T.t ;
+}
+
+type result = {
+  sel : T.t ;
+  k   : T.t array ;
+}
+
+(* ************************************************************************** *)
+(*                                 Helpers                                    *)
+(* ************************************************************************** *)
+
+let at sv offset = T.mk_var (V.mk_state_var_instance sv offset)
+let current sv = at sv Numeral.zero
+let next sv = at sv Numeral.one
+
+let fresh_name ctx prefix =
+  let n = ctx.counter in
+  ctx.counter <- n + 1;
+  Printf.sprintf "%s_%d" prefix n
+
+let fresh_wire ctx prefix =
+  let state = SV.mk_state_var (fresh_name ctx prefix) ctx.scope Type.t_bool in
+  ctx.wires <- state :: ctx.wires;
+  state
+
+let find_signal env name =
+  match List.assoc_opt name env.signals with
+  | Some signal -> signal
+  | None -> unsupported ("Undeclared signal: " ^ name)
+
+let add_register ?(init=false) ctx ~state ~next =
+  ctx.registers <- { init ; state ; next } :: ctx.registers
+
+let add_equation ctx lhs rhs =
+  ctx.equations <- { lhs ; rhs } :: ctx.equations
+
+let emit ~name ~condition env =
+  let s = find_signal env name in
+  if s.is_input then
+    unsupported ("Cannot emit an input signal: " ^ name);
+  s.emissions <- condition :: s.emissions
+
+let result ~code ~value env =
+  let k = Array.make 2 (* TODO *) T.t_false in
+  k.(code) <- value;
+  { sel = T.t_false ; k = k }
+
+let completion_at result code =
+  if code < Array.length result.k then result.k.(code)
+  else T.t_false
+
+(* ************************************************************************** *)
+(*                            Synchronizer                                    *)
+(* ************************************************************************** *)
+
+let parallel_max ~go left right =
+  let left_prefix = ref (T.mk_not (T.mk_or [go; left.sel])) in
+  let right_prefix = ref (T.mk_not (T.mk_or [go; right.sel])) in
+  let max = max (Array.length left.k) (Array.length right.k) in
+  let k =
+    Array.init max (fun code ->
+        let l = completion_at left code in
+        let r = completion_at right code in
+        left_prefix := T.mk_or [!left_prefix; l];
+        right_prefix := T.mk_or [!right_prefix; r];
+
+        T.mk_and [
+          T.mk_or [l; r];
+          !left_prefix;
+          !right_prefix;
+        ])
+  in
+  {
+    sel = T.mk_or [left.sel; right.sel];
+    k;
+  }
+
+(* ************************************************************************** *)
+(*                           Static Checks                                    *)
+(* ************************************************************************** *)
+
+let rec may_terminate_instantly stmt =
+  match stmt.Ast.desc with
+  | Nothing | Emit _ -> true
+  | Pause | Loop _ -> false
+  | Sequence ps -> List.for_all may_terminate_instantly ps
+  | Parallel ps -> List.for_all may_terminate_instantly ps
+  | Present (_, p, q) -> may_terminate_instantly p || may_terminate_instantly q
+  | Signal (_, p) | Suspend (p, _) | Abort (p, _) -> may_terminate_instantly p
+  | Trap _ | Exit _ -> false (* TODO: to be handled when implemented *)
+
+(* ************************************************************************** *)
+(*                         Compilation of Properties                          *)
+(* ************************************************************************** *)
+
+let rec compile_bool env = function
+  | Ast.BSignal name -> (find_signal env name).presence
+  | Ast.BNot p -> T.mk_not (compile_bool env p)
+  | Ast.BAnd (p, q) -> T.mk_and [ compile_bool env p; compile_bool env q ]
+  | Ast.BOr (p, q) -> T.mk_or [ compile_bool env p; compile_bool env q ]
+
+let compile_property env (p: Ast.property_decl) =
+  Property.{
+    prop_name = p.Ast.name;
+    prop_source = PropAnnot Lib.dummy_pos;
+    prop_kind = Invariant ;
+    prop_term = compile_bool env p.Ast.expr;
+    prop_status = PropUnknown ;
+    prop_expr = None;
+  }
+
+(* ************************************************************************** *)
+(*                         Compilation of Statements                          *)
+(* ************************************************************************** *)
+
+let rec compile (ctx: context) (env: env) (ctrl: control) (p : Ast.statement) : result =
+  match p.desc with
+  | Ast.Nothing ->
+    result ~code:0 ~value:ctrl.go env
+  | Ast.Emit name ->
+    emit ~name ~condition:ctrl.go env;
+    result ~code:0 ~value:ctrl.go env
+  | Ast.Pause ->
+    compile_pause ctx env ctrl p
+  | Ast.Sequence ps  ->
+    compile_sequence ctx env ctrl ps
+  | Ast.Present (cond, p1, p2) ->
+    compile_present ctx env ctrl (cond, p1, p2)
+  | Ast.Loop p ->
+    compile_loop ctx env ctrl p
+  | Ast.Suspend (p, s) ->
+    compile_suspend ctx env ctrl (p, s)
+  | Ast.Abort (p, s) ->
+    compile_abort ctx env ctrl (p, s)
+  | Ast.Signal (sigs, p) ->
+    compile_signal ctx env ctrl (sigs, p)
+  | Ast.Parallel ps ->
+    compile_parallel ctx env ctrl ps
+  | _ -> failwith "not implemented yet"
+
+and compile_pause (ctx: context) (env: env) (ctrl: control) p : result =
+  let name = fresh_name ctx "r" in
+  let state = SV.mk_state_var name ctx.scope Type.t_bool in
+  let sel = current state in
+  let next =
+    T.mk_and [
+      T.mk_not ctrl.kill ;
+      T.mk_or [
+        ctrl.go ;
+        T.mk_and [ ctrl.susp ; sel ]
+      ]
+    ]
+  in
+  add_register ctx ~state ~next;
+  let r = result env ~code:1 ~value:ctrl.go in
+  r.k.(0) <- T.mk_and [ ctrl.res ; sel ];
+  { r with sel }
+
+and compile_suspend (ctx: context) (env: env) (ctrl: control) (p, s) : result =
+  let s = find_signal env s in
+  let sel_wire = fresh_wire ctx "sel" in
+  let sel = current sel_wire in
+  let res =
+    compile ctx env
+      {
+        ctrl with
+        res = T.mk_and [ ctrl.res ; sel ;  T.mk_not s.presence ];
+        susp = T.mk_or [ T.mk_and [ ctrl.res ; sel ;  s.presence ] ; ctrl.susp ];
+      }
+      p
+  in
+  add_equation ctx sel_wire (res.sel);
+  res.k.(1) <- T.mk_or [ res.k.(1) ; T.mk_and [ ctrl.res ; sel ; s.presence ] ];
+  let k = res.k in
+  { res with k }
+
+and compile_abort (ctx: context) (env: env) (ctrl: control) (p, s) : result =
+  let s = find_signal env s in
+  let sel_wire = fresh_wire ctx "sel" in
+  let sel = current sel_wire in
+  let res =
+    compile ctx env
+      { ctrl with res = T.mk_and [ ctrl.res ; sel ;  T.mk_not s.presence ] } p
+  in
+  add_equation ctx sel_wire (res.sel);
+  res.k.(0) <- T.mk_or [ res.k.(0) ; T.mk_and [ ctrl.res ; sel ; s.presence ] ];
+  let k = res.k in
+  { res with k }
+
+and compile_signal (ctx: context) (env: env) (ctrl: control) (names, p) : result =
+  if List.length names <> List.length (List.sort_uniq String.compare names) then
+    unsupported "Duplicate local signal declaration";
+
+  let local_signals =
+    List.map
+      (fun name ->
+         let state = fresh_wire ctx "sig" in
+         name, (state, {
+             presence = current state;
+             is_input = false;
+             emissions = []
+           })
+      )
+      names
+  in
+  let local_env = {
+    env with
+    signals =
+      List.map (fun (name, (_, signal)) -> name, signal) local_signals
+      @ env.signals
+  } in
+  let res = compile ctx local_env ctrl p in
+  List.iter
+    (fun (_, (state, signal)) ->
+       add_equation ctx state (T.mk_or signal.emissions))
+    local_signals;
+  res
+
+and compile_loop (ctx: context) (env: env) (ctrl: control) p : result =
+  if may_terminate_instantly p then
+    unsupported "Potentially instantaneous loop";
+  let go_wire = fresh_wire ctx "loop" in
+  let go = current go_wire in
+  let res = compile ctx env { ctrl with go } p in
+  (* TODO: unroll loop, then compile with depth/surface *)
+  add_equation ctx go_wire (T.mk_or [ctrl.go ; res.k.(0)]);
+  { res with k = [|T.t_false ; res.k.(1) |]}
+
+and compile_sequence (ctx: context) (env: env) (ctrl: control) ps : result =
+  match ps with
+  | [] ->
+    result ~code:0 ~value:ctrl.go env
+  | [p] ->
+    compile ctx env ctrl p
+  | p :: rest ->
+    let left = compile ctx env ctrl p in
+    let right =
+      compile_sequence ctx env
+        { ctrl with go = left.k.(0) }
+        rest
+    in
+    let k =
+      Array.mapi
+        (fun i x ->
+           if i = 0 then right.k.(0)
+           else T.mk_or [ x ; right.k.(i) ]
+           (* TODO: be careful for k >= 2 *)
+        ) left.k
+    in
+    let sel = T.mk_or [ left.sel ; right.sel ] in
+    { sel ; k }
+
+and compile_present (ctx: context) (env: env) (ctrl: control) (s, p1, p2) : result =
+  let cond = find_signal env s in
+  let res_then =
+    compile ctx env
+      { ctrl with go = T.mk_and [ ctrl.go ; cond.presence] }
+      p1
+  in
+  let res_else =
+    compile ctx env
+      { ctrl with go = T.mk_and [ ctrl.go ; T.mk_not cond.presence ] }
+      p2
+  in
+  let sel = T.mk_or [ res_then.sel ; res_else.sel ] in
+  let k =
+    Array.mapi
+      (fun i x ->
+         T.mk_or [ x ; res_else.k.(i) ]) res_then.k
+  in
+  { sel ; k }
+
+and compile_parallel (ctx: context) (env: env) (ctrl: control) ps : result =
+  match ps with
+  | [] ->
+    result ~code:0 ~value:ctrl.go env
+  | [p] ->
+    compile ctx env ctrl p
+  | p::ps ->
+    let left = compile ctx env ctrl p in
+    List.fold_left
+      (fun acc branch ->
+         let right = compile ctx env ctrl branch in
+         parallel_max ~go:ctrl.go acc right) left ps
+
+(* ************************************************************************** *)
+(*                             Build Transition System                        *)
+(* ************************************************************************** *)
+
+let combinatorial_equations ctx env outputs =
+  List.map
+    (fun { lhs ; rhs } ->
+      T.mk_eq [current lhs ;  rhs ])
+    ctx.equations
+  @
+  List.map
+    (fun (name, _) ->
+    let signal = find_signal env name in
+    T.mk_eq [signal.presence ; T.mk_or signal.emissions ])
+    outputs
+
+let initial_registers ctx =
+  List.map
+    (fun { init ; state ; _} ->
+       if init then current state
+       else T.mk_not @@ current state)
+    ctx.registers
+
+let update_registers ctx =
+  List.map
+    (fun sv ->
+       T.mk_eq [ next sv.state ; sv.next ])
+    ctx.registers
+
+let rec mk_subsystem map sys =
+  let scope = TransSys.scope_of_trans_sys sys in
+  let subsystems = TransSys.get_subsystems sys in
+  let sub = {
+    SubSystem.scope = scope;
+    source = sys;
+    opacity = Opacity.Transparent;
+    has_contract = false;
+    has_impl = true;
+    has_props = false;
+    rec_group = None;
+    is_internal = false;
+    has_modes = false;
+    map;
+    subsystems = subsystems |> List.map TransSys.scope_of_trans_sys;
+  } in
+  Scope.Hashtbl.add map scope sub;
+  (* Assume no cycles between subsystems *)
+  List.map (mk_subsystem map) subsystems |> ignore;
+  sub
+
+(* State variable at instant k. *)
+let at sv k =
+  Term.mk_var (Var.mk_state_var_instance sv k)
+
+let mk_predicate args =
+  UfSymbol.mk_fresh_uf_symbol
+    (List.map V.type_of_var args)
+    Type.t_bool
+
+let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
+  let m =
+    match program with
+    | [m] -> m
+    | _ -> unsupported "Expected exactly one Esterel module"
+  in
+  let scope = [m.name] in
+  let io_scope = scope @ LustreIdent.user_scope in
+
+  let port_names kind =
+    m.ports
+    |> List.filter (fun p -> p.Ast.kind = kind)
+    |> List.concat_map (fun p -> p.Ast.names)
+  in
+
+  let input_names = port_names Input in
+  let output_names = port_names Output in
+  let all_port_names = input_names @ output_names in
+  if List.length all_port_names <>
+     List.length (List.sort_uniq String.compare all_port_names) then
+    unsupported "Duplicate input/output signal declaration";
+
+  let mk_port ~is_input name =
+    name, SV.mk_state_var ~is_input name io_scope Type.t_bool
+  in
+  let inputs = List.map (mk_port ~is_input:true) input_names in
+  let outputs = List.map (mk_port ~is_input:false) output_names in
+  let init_flag = SV.mk_init_flag scope in
+
+  let ctxt = {
+    scope;
+    counter = 0;
+    equations = [];
+    registers = [];
+    wires = [];
+  } in
+  let signals =
+    List.map
+      (fun (name, state) ->
+         name, { presence = current state; is_input = true; emissions = []})
+      inputs
+    @
+    List.map
+      (fun (name, state) ->
+         name, { presence = current state; is_input = false; emissions = []})
+      outputs
+  in
+  let env = { signals; traps = []; } in
+
+  let ctrl = {
+    go = at init_flag Numeral.zero;
+
+    (* Previously suspended statements may resume. *)
+    res = T.t_true; (* TODO: why ??? *)
+
+    susp = T.t_false;
+    kill = T.t_false;
+  }
+  in
+
+  let _result = compile ctxt env ctrl m.body in
+
+  let state_vars =
+    init_flag ::
+    (List.map snd inputs
+     @ List.map snd outputs
+     @ List.map (fun r -> r.state) ctxt.registers
+     @ ctxt.wires)
+  in
+
+  let current_equations = combinatorial_equations ctxt env outputs in
+  let next_equations = List.map (T.bump_state Numeral.one) current_equations in
+
+  let init =
+    T.mk_and (current init_flag :: (initial_registers ctxt @ current_equations))
+  in
+
+  let trans =
+    Term.mk_and (
+      (Term.mk_not @@ next init_flag)::(update_registers ctxt @ next_equations))
+  in
+
+  let init_args =
+    List.map
+      (fun sv -> V.mk_state_var_instance sv Numeral.zero) state_vars
+  in
+  let trans_args =
+    List.map
+      (fun sv -> V.mk_state_var_instance sv Numeral.one) state_vars @ init_args
+  in
+
+  let init_uf = mk_predicate init_args in
+  let trans_uf = mk_predicate trans_args in
+
+  let properties = List.map (compile_property env) m.properties in
+
+  let sys, _ =
+    TransSys.mk_trans_sys
+      scope
+      None
+      init_flag
+      state_vars
+      StateVar.StateVarSet.empty
+      (StateVar.StateVarHashtbl.create 7)
+      []   (* global constants *)
+      []   (* global constraints *)
+      []   (* uninterpreted functions *)
+      init_uf
+      init_args
+      init
+      trans_uf
+      trans_args
+      trans
+      []           (* subsystem *)
+      properties   (* properties *)
+      (None, [])
+      (Invs.empty ())
+      true (* visible*)
+  in
+  mk_subsystem
+    (Scope.Hashtbl.create 7)
+    sys

@@ -1,0 +1,13 @@
+module ABRO:
+  input A;
+  input B;
+  input R;
+  output O;
+
+  loop
+    abort
+      ( await A || await B );
+      emit O
+    when R
+  end
+end module

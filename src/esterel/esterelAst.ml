@@ -32,9 +32,22 @@ type port_decl = {
   names : string list;
 }
 
+type bool_expr =
+  | BSignal of string
+  | BNot of bool_expr
+  | BAnd of bool_expr * bool_expr
+  | BOr of bool_expr * bool_expr
+
+type property_decl = {
+  name : string ;
+  expr : bool_expr ;
+  span : span ;
+}
+
 type module_decl = {
   name : string;
   ports : port_decl list;
+  properties : property_decl list ;
   body : statement;
   span : span;
 }
@@ -52,3 +65,16 @@ let sequence start_pos end_pos = function
 let parallel start_pos end_pos = function
   | [single] -> single
   | statements -> statement start_pos end_pos (Parallel statements)
+
+let halt start_pos end_pos =
+  let pause = statement start_pos end_pos Pause in
+  statement start_pos end_pos (Loop pause)
+
+let await start_pos end_pos s =
+  let halt = halt start_pos end_pos in
+  statement start_pos end_pos (Abort (halt, s))
+
+(* to avoid schizophrenia problems for now *)
+let loop start_pos end_pos p =
+  let body = sequence start_pos end_pos [ p ; p ] in
+  statement start_pos end_pos (Loop body)
