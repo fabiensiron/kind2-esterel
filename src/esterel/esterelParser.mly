@@ -8,7 +8,7 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 %token NOTHING PAUSE EMIT PRESENT THEN ELSE END AWAIT HALT SUSTAIN
 %token IMMEDIATE EACH EVERY DO WEAK
 %token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT
-%token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL
+%token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL LBRACKET RBRACKET
 %token ENSURES NOT AND OR
 %token <string> IDENT
 %token EOF
@@ -56,6 +56,10 @@ bool_unary:
   | LPAREN; e = bool_expr; RPAREN { e }
   | name = IDENT { BSignal name }
 
+signal_expr:
+  | name = IDENT { BSignal name }
+  | LBRACKET; e = bool_expr; RBRACKET { e }
+
 (* Semicolon binds more tightly than parallel composition. *)
 statement:
   | branches = separated_nonempty_list(PARALLEL, sequential)
@@ -76,23 +80,23 @@ atomic:
     { mk $startpos $endpos (Emit signal) }
   | SUSTAIN; signal = IDENT
     { sustain $startpos $endpos signal }
-  | AWAIT; signal = IDENT
+  | AWAIT; signal = signal_expr
     { await $startpos $endpos signal }
-  | AWAIT; IMMEDIATE; signal = IDENT
+  | AWAIT; IMMEDIATE; signal = signal_expr
     { await_immediate $startpos $endpos signal }
-  | PRESENT; signal = IDENT; THEN; yes = statement; END
+  | PRESENT; signal = signal_expr; THEN; yes = statement; END
     { mk $startpos $endpos
         (Present (signal, yes, mk $endpos $endpos Nothing)) }
-  | PRESENT; signal = IDENT; THEN; yes = statement;
+  | PRESENT; signal = signal_expr; THEN; yes = statement;
     ELSE; no = statement; END
     { mk $startpos $endpos (Present (signal, yes, no)) }
   | LOOP; body = statement; END
     { loop $startpos $endpos body }
-  | LOOP; body = statement; EACH; signal = IDENT
+  | LOOP; body = statement; EACH; signal = signal_expr
     { loop_each $startpos $endpos body signal }
-  | EVERY; signal = IDENT; DO; body=statement; END
+  | EVERY; signal = signal_expr; DO; body=statement; END
     { every $startpos $endpos signal body }
-  | EVERY; IMMEDIATE; signal = IDENT; DO; body=statement; END
+  | EVERY; IMMEDIATE; signal = signal_expr; DO; body=statement; END
     { every_immediate $startpos $endpos signal body }
   | SIGNAL; names = separated_nonempty_list(COMMA, IDENT);
     IN; body = statement; END
@@ -101,21 +105,23 @@ atomic:
     { mk $startpos $endpos (Trap (name, body)) }
   | EXIT; name = IDENT
     { mk $startpos $endpos (Exit name) }
-  | WEAK; SUSPEND; body = statement; WHEN; IDENT
+  | WEAK; SUSPEND; body = statement; WHEN; signal_expr
     { unsupported_feature "weak suspend" $startpos $endpos }
-  | WEAK; SUSPEND; body = statement; WHEN; IMMEDIATE; IDENT
+  | WEAK; SUSPEND; body = statement; WHEN; IMMEDIATE; signal_expr
     { unsupported_feature "weak immediate suspend" $startpos $endpos }
-  | SUSPEND; body = statement; WHEN; signal = IDENT
+  | SUSPEND; body = statement; WHEN; signal = signal_expr
     { mk $startpos $endpos (Suspend (body, signal)) }
-  | SUSPEND; body = statement; WHEN; IMMEDIATE; signal = IDENT
+  | SUSPEND; body = statement; WHEN; IMMEDIATE; signal = signal_expr
     { suspend_immediate $startpos $endpos body signal }
-  | WEAK; ABORT; body = statement; WHEN; IDENT
+  | WEAK; ABORT; body = statement; WHEN; signal_expr
     { unsupported_feature "weak abort" $startpos $endpos }
-  | WEAK; ABORT; body = statement; WHEN; IMMEDIATE; IDENT
+  | WEAK; ABORT; body = statement; WHEN; IMMEDIATE; signal_expr
     { unsupported_feature "weak immediate abort" $startpos $endpos }
-  | ABORT; body = statement; WHEN; signal = IDENT
+  | ABORT; body = statement; WHEN; signal = signal_expr
     { mk $startpos $endpos (Abort (body, signal)) }
-  | ABORT; body = statement; WHEN; IMMEDIATE; signal = IDENT
+  | ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr
     { abort_immediate $startpos $endpos body signal }
   | LPAREN; body = statement; RPAREN
+    { body }
+  | LBRACKET; body = statement; RBRACKET
     { body }

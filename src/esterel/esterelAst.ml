@@ -11,19 +11,25 @@ type statement = {
   span : span;
 }
 
-and statement_desc =                           (*  Process Calculus *)
-  | Nothing                                    (*  0  *)
-  | Pause                                      (*  1  *)
-  | Emit of string                             (*  !s *)
-  | Present of string * statement * statement  (*  s ? p, q *)
-  | Sequence of statement list                 (*  p ; q *)
-  | Parallel of statement list                 (*  p | q *)
-  | Loop of statement                          (*  p*  *)
-  | Signal of string list * statement          (*  p\s *)
-  | Trap of string * statement                 (*  {p} and ^p for sub-statements *)
-  | Exit of string                             (*  k (k >= 2) *)
-  | Suspend of statement * string              (*  s > p  *)
-  | Abort of statement * string                (*  s >> p *)
+and bool_expr =
+  | BSignal of string
+  | BNot of bool_expr
+  | BAnd of bool_expr * bool_expr
+  | BOr of bool_expr * bool_expr
+
+and statement_desc =                              (*  Process Calculus *)
+  | Nothing                                       (*  0  *)
+  | Pause                                         (*  1  *)
+  | Emit of string                                (*  !s *)
+  | Present of bool_expr * statement * statement  (*  s ? p, q *)
+  | Sequence of statement list                    (*  p ; q *)
+  | Parallel of statement list                    (*  p | q *)
+  | Loop of statement                             (*  p*  *)
+  | Signal of string list * statement             (*  p\s *)
+  | Trap of string * statement                    (*  {p} and ^p for sub-statements *)
+  | Exit of string                                (*  k (k >= 2) *)
+  | Suspend of statement * bool_expr              (*  s > p  *)
+  | Abort of statement * bool_expr                (*  s >> p *)
 
 type port_kind = Input | Output
 
@@ -31,12 +37,6 @@ type port_decl = {
   kind : port_kind;
   names : string list;
 }
-
-type bool_expr =
-  | BSignal of string
-  | BNot of bool_expr
-  | BAnd of bool_expr * bool_expr
-  | BOr of bool_expr * bool_expr
 
 type property_decl = {
   name : string ;

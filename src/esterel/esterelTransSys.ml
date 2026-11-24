@@ -290,37 +290,40 @@ and compile_trap (ctx: context) (env: env) (ctrl: control) (t, p) : result =
   { res with k }
 
 and compile_suspend (ctx: context) (env: env) (ctrl: control) (p, s) : result =
-  let s = find_signal env s in
+  let s = compile_bool env s in
   let sel_wire = fresh_wire ctx "sel" in
   let sel = current sel_wire in
   let res =
     compile ctx env
       {
         ctrl with
-        res = T.mk_and [ ctrl.res ; sel ;  T.mk_not s.presence ];
-        susp = T.mk_or [ T.mk_and [ ctrl.res ; sel ;  s.presence ] ; ctrl.susp ];
+        res = T.mk_and [ ctrl.res ; sel ;  T.mk_not s ];
+        susp = T.mk_or [ T.mk_and [ ctrl.res ; sel ;  s ] ; ctrl.susp ];
       }
       p
   in
   add_equation ctx sel_wire (res.sel);
   let k = Array.mapi
       (fun i x ->
-         if i = 1 then T.mk_or [ x ; T.mk_and [ ctrl.res ; sel ; s.presence ] ]
+         if i = 1 then T.mk_or [ x ; T.mk_and [ ctrl.res ; sel ; s ] ]
          else x) res.k
   in
   { res with k }
 
 and compile_abort (ctx: context) (env: env) (ctrl: control) (p, s) : result =
-  let s = find_signal env s in
+  let s = compile_bool env s in
   let sel_wire = fresh_wire ctx "sel" in
   let sel = current sel_wire in
   let res =
     compile ctx env
-      { ctrl with res = T.mk_and [ ctrl.res ; sel ;  T.mk_not s.presence ] } p
+      { ctrl with res = T.mk_and [ ctrl.res ; sel ;  T.mk_not s ] } p
   in
   add_equation ctx sel_wire (res.sel);
-  res.k.(0) <- T.mk_or [ res.k.(0) ; T.mk_and [ ctrl.res ; sel ; s.presence ] ];
-  let k = res.k in
+  let k = Array.mapi
+      (fun i x ->
+         if i = 0 then T.mk_or [ x ; T.mk_and [ ctrl.res ; sel ; s ] ]
+         else x) res.k
+  in
   { res with k }
 
 and compile_signal (ctx: context) (env: env) (ctrl: control) (names, p) : result =
@@ -390,15 +393,15 @@ and compile_sequence (ctx: context) (env: env) (ctrl: control) ps : result =
     { sel ; k }
 
 and compile_present (ctx: context) (env: env) (ctrl: control) (s, p1, p2) : result =
-  let cond = find_signal env s in
+  let cond = compile_bool env s in
   let res_then =
     compile ctx env
-      { ctrl with go = T.mk_and [ ctrl.go ; cond.presence] }
+      { ctrl with go = T.mk_and [ ctrl.go ; cond ] }
       p1
   in
   let res_else =
     compile ctx env
-      { ctrl with go = T.mk_and [ ctrl.go ; T.mk_not cond.presence ] }
+      { ctrl with go = T.mk_and [ ctrl.go ; T.mk_not cond ] }
       p2
   in
   let sel = T.mk_or [ res_then.sel ; res_else.sel ] in

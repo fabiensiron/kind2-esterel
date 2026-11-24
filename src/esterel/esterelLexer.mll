@@ -51,6 +51,8 @@ rule token = parse
   | ',' { COMMA }
   | '(' { LPAREN }
   | ')' { RPAREN }
+  | '[' { LBRACKET }
+  | ']' { RBRACKET }
   | identifier as name { keyword name }
   | eof { EOF }
   | _ as c {
