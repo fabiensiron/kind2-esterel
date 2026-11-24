@@ -14,6 +14,9 @@ let unsupported message = raise (Not_implemented message)
 (*                      Environments and Compilation Context                  *)
 (* ************************************************************************** *)
 
+module KSet = Set.Make(Int)
+module TMap = Map.Make(String)
+
 type equation = {
   lhs : SV.t ;
   rhs : T.t ;
@@ -33,7 +36,7 @@ type context = {
   mutable wires : SV.t list ;
 }
 
-type signal = { (* ? *)
+type signal = {
   presence : T.t ;
   is_input : bool ;
   mutable emissions : T.t list ;
@@ -41,7 +44,7 @@ type signal = { (* ? *)
 
 type env = {
   signals : (string * signal) list ;
-  traps   : string list ;
+  traps   : int TMap.t ;
 }
 
 type control = {
@@ -91,13 +94,14 @@ let emit ~name ~condition env =
     unsupported ("Cannot emit an input signal: " ^ name);
   s.emissions <- condition :: s.emissions
 
-let result ~code ~value env =
-  let k = Array.make 2 (* TODO *) T.t_false in
+let result ~code ~value ?(size=2) env =
+  let size = if code >= size then code + 1 else size in
+  let k = Array.make size T.t_false in
   k.(code) <- value;
   { sel = T.t_false ; k = k }
 
 let completion_at result code =
-  if code < Array.length result.k then result.k.(code)
+  if code >= 0 && code < Array.length result.k then result.k.(code)
   else T.t_false
 
 (* ************************************************************************** *)
@@ -107,9 +111,9 @@ let completion_at result code =
 let parallel_max ~go left right =
   let left_prefix = ref (T.mk_not (T.mk_or [go; left.sel])) in
   let right_prefix = ref (T.mk_not (T.mk_or [go; right.sel])) in
-  let max = max (Array.length left.k) (Array.length right.k) in
+  let k_size = max (Array.length left.k) (Array.length right.k) in
   let k =
-    Array.init max (fun code ->
+    Array.init k_size (fun code ->
         let l = completion_at left code in
         let r = completion_at right code in
         left_prefix := T.mk_or [!left_prefix; l];
@@ -126,19 +130,76 @@ let parallel_max ~go left right =
     k;
   }
 
+(* TODO: write a synchronizer for integers ? *)
+
 (* ************************************************************************** *)
 (*                           Static Checks                                    *)
 (* ************************************************************************** *)
 
-let rec may_terminate_instantly stmt =
+let _up k =
+  if k = 0 || k = 1 then k
+  else k + 1
+
+let down k =
+  if k = 0 || k = 2 then 0
+  else if k = 1 then 1
+  else k - 1
+
+let parallel ks1 ks2 =
+  KSet.fold (fun k1 acc ->
+      KSet.fold (fun k2 acc -> KSet.add (Stdlib.max k1 k2) acc) ks2 acc)
+    ks1 KSet.empty
+
+let sequence ks1 ks2 =
+  if KSet.mem 0 ks1 then KSet.union (KSet.remove 0 ks1) ks2
+  else ks1
+
+let enter_trap name tmap =
+  TMap.add name 2 (TMap.map (fun k -> k + 1) tmap)
+
+let find_trap name tmap =
+  try TMap.find name tmap with _ -> failwith "Unbound trap"
+
+let rec compute_kset (tmap : int TMap.t) stmt : KSet.t =
   match stmt.Ast.desc with
-  | Nothing | Emit _ -> true
-  | Pause | Loop _ -> false
-  | Sequence ps -> List.for_all may_terminate_instantly ps
-  | Parallel ps -> List.for_all may_terminate_instantly ps
-  | Present (_, p, q) -> may_terminate_instantly p || may_terminate_instantly q
-  | Signal (_, p) | Suspend (p, _) | Abort (p, _) -> may_terminate_instantly p
-  | Trap _ | Exit _ -> false (* TODO: to be handled when implemented *)
+  | Nothing | Emit _ -> KSet.singleton 0
+  | Exit t ->
+    KSet.singleton @@ find_trap t tmap
+  | Pause -> KSet.singleton 1
+  | Loop p ->
+    KSet.remove 0 @@ compute_kset tmap p
+  | Present (_, p, q) ->
+    KSet.union (compute_kset tmap p) (compute_kset tmap q)
+  | Sequence ps ->
+    List.fold_left (fun acc p ->
+        sequence acc @@ compute_kset tmap p
+      ) (KSet.singleton 0) ps
+  | Parallel ps ->
+    List.fold_left (fun acc p ->
+        parallel acc @@ compute_kset tmap p
+      ) (KSet.singleton 0) ps
+  | Trap (t, p) ->
+    let tmap = enter_trap t tmap in
+    KSet.map (fun elt -> down elt) @@ compute_kset tmap p
+  | Signal (_, p) | Suspend (p, _) | Abort (p, _) -> compute_kset tmap p
+
+(* TODO: to factorize *)
+
+let rec has_instantaneous_loop (tmap : int TMap.t) p =
+  match p.Ast.desc with
+  | Nothing | Emit _ | Exit _ | Pause -> false
+  | Present (_, p, q) ->
+    (has_instantaneous_loop tmap p) || (has_instantaneous_loop tmap q)
+  | Sequence ps | Parallel ps ->
+    List.exists (fun p -> has_instantaneous_loop tmap p) ps
+  | Trap (t, p) ->
+    let tmap = enter_trap t tmap in
+    has_instantaneous_loop tmap p
+  | Signal (_, p) | Suspend (p, _) | Abort (p, _) ->
+    has_instantaneous_loop tmap p
+  | Loop p ->
+    if has_instantaneous_loop tmap p then true
+    else KSet.mem 0 @@ compute_kset tmap p
 
 (* ************************************************************************** *)
 (*                         Compilation of Properties                          *)
@@ -171,6 +232,9 @@ let rec compile (ctx: context) (env: env) (ctrl: control) (p : Ast.statement) : 
   | Ast.Emit name ->
     emit ~name ~condition:ctrl.go env;
     result ~code:0 ~value:ctrl.go env
+  | Ast.Exit t ->
+    let k = find_trap t env.traps in
+    result ~code:k ~value:ctrl.go env
   | Ast.Pause ->
     compile_pause ctx env ctrl p
   | Ast.Sequence ps  ->
@@ -187,7 +251,7 @@ let rec compile (ctx: context) (env: env) (ctrl: control) (p : Ast.statement) : 
     compile_signal ctx env ctrl (sigs, p)
   | Ast.Parallel ps ->
     compile_parallel ctx env ctrl ps
-  | _ -> failwith "not implemented yet"
+  | Ast.Trap (t, p) -> compile_trap ctx env ctrl (t, p)
 
 and compile_pause (ctx: context) (env: env) (ctrl: control) p : result =
   let name = fresh_name ctx "r" in
@@ -207,6 +271,24 @@ and compile_pause (ctx: context) (env: env) (ctrl: control) p : result =
   r.k.(0) <- T.mk_and [ ctrl.res ; sel ];
   { r with sel }
 
+and compile_trap (ctx: context) (env: env) (ctrl: control) (t, p) : result =
+  let trap_wire = fresh_wire ctx "trap" in
+  let env = { env with traps = enter_trap t env.traps } in
+  let res = compile ctx env {
+      ctrl with kill = T.mk_or [ current trap_wire ; ctrl.kill ]
+    }  p
+  in
+  add_equation ctx trap_wire @@ completion_at res 2;
+  let k_size = Stdlib.max 2 @@ Array.length res.k - 1 in
+  let k =
+    Array.init k_size (fun i ->
+        if i = 0 then T.mk_or [ completion_at res 0 ; completion_at res 2 ]
+        else if i = 1 then completion_at res 1
+        else completion_at res @@ i + 1
+      )
+  in
+  { res with k }
+
 and compile_suspend (ctx: context) (env: env) (ctrl: control) (p, s) : result =
   let s = find_signal env s in
   let sel_wire = fresh_wire ctx "sel" in
@@ -221,8 +303,11 @@ and compile_suspend (ctx: context) (env: env) (ctrl: control) (p, s) : result =
       p
   in
   add_equation ctx sel_wire (res.sel);
-  res.k.(1) <- T.mk_or [ res.k.(1) ; T.mk_and [ ctrl.res ; sel ; s.presence ] ];
-  let k = res.k in
+  let k = Array.mapi
+      (fun i x ->
+         if i = 1 then T.mk_or [ x ; T.mk_and [ ctrl.res ; sel ; s.presence ] ]
+         else x) res.k
+  in
   { res with k }
 
 and compile_abort (ctx: context) (env: env) (ctrl: control) (p, s) : result =
@@ -268,14 +353,17 @@ and compile_signal (ctx: context) (env: env) (ctrl: control) (names, p) : result
   res
 
 and compile_loop (ctx: context) (env: env) (ctrl: control) p : result =
-  if may_terminate_instantly p then
-    unsupported "Potentially instantaneous loop";
   let go_wire = fresh_wire ctx "loop" in
   let go = current go_wire in
   let res = compile ctx env { ctrl with go } p in
   (* TODO: unroll loop, then compile with depth/surface *)
-  add_equation ctx go_wire (T.mk_or [ctrl.go ; res.k.(0)]);
-  { res with k = [|T.t_false ; res.k.(1) |]}
+  add_equation ctx go_wire (T.mk_or [ctrl.go ; completion_at res 0]);
+  let k =
+    Array.mapi
+      (fun i x -> if i = 0 then T.t_false else x)
+      res.k
+  in
+  { res with k }
 
 and compile_sequence (ctx: context) (env: env) (ctrl: control) ps : result =
   match ps with
@@ -290,13 +378,13 @@ and compile_sequence (ctx: context) (env: env) (ctrl: control) ps : result =
         { ctrl with go = left.k.(0) }
         rest
     in
+    let k_size = Stdlib.max (Array.length left.k) (Array.length right.k) in
     let k =
-      Array.mapi
-        (fun i x ->
-           if i = 0 then right.k.(0)
-           else T.mk_or [ x ; right.k.(i) ]
-           (* TODO: be careful for k >= 2 *)
-        ) left.k
+      Array.init
+        k_size
+        (fun i ->
+           if i = 0 then completion_at right 0
+           else T.mk_or [ completion_at left i ; completion_at right i ])
     in
     let sel = T.mk_or [ left.sel ; right.sel ] in
     { sel ; k }
@@ -314,10 +402,11 @@ and compile_present (ctx: context) (env: env) (ctrl: control) (s, p1, p2) : resu
       p2
   in
   let sel = T.mk_or [ res_then.sel ; res_else.sel ] in
+  let k_size = Stdlib.max (Array.length res_then.k) (Array.length res_else.k) in
   let k =
-    Array.mapi
-      (fun i x ->
-         T.mk_or [ x ; res_else.k.(i) ]) res_then.k
+    Array.init
+      k_size
+      (fun i -> T.mk_or [ completion_at res_then i ; completion_at res_else i ])
   in
   { sel ; k }
 
@@ -399,6 +488,9 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
     | [m] -> m
     | _ -> unsupported "Expected exactly one Esterel module"
   in
+  if has_instantaneous_loop TMap.empty m.body then
+    unsupported "Program contains a potentially instantaneous loop";
+
   let scope = [m.name] in
   let io_scope = scope @ LustreIdent.user_scope in
 
@@ -440,7 +532,7 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
          name, { presence = current state; is_input = false; emissions = []})
       outputs
   in
-  let env = { signals; traps = []; } in
+  let env = { signals; traps = TMap.empty; } in
 
   let ctrl = {
     go = at init_flag Numeral.zero;

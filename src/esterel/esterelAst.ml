@@ -11,19 +11,19 @@ type statement = {
   span : span;
 }
 
-and statement_desc =
-  | Nothing
-  | Pause
-  | Emit of string
-  | Present of string * statement * statement
-  | Sequence of statement list
-  | Parallel of statement list
-  | Loop of statement
-  | Signal of string list * statement
-  | Trap of string * statement
-  | Exit of string
-  | Suspend of statement * string
-  | Abort of statement * string
+and statement_desc =                           (*  Process Calculus *)
+  | Nothing                                    (*  0  *)
+  | Pause                                      (*  1  *)
+  | Emit of string                             (*  !s *)
+  | Present of string * statement * statement  (*  s ? p, q *)
+  | Sequence of statement list                 (*  p ; q *)
+  | Parallel of statement list                 (*  p | q *)
+  | Loop of statement                          (*  p*  *)
+  | Signal of string list * statement          (*  p\s *)
+  | Trap of string * statement                 (*  {p} and ^p for sub-statements *)
+  | Exit of string                             (*  k (k >= 2) *)
+  | Suspend of statement * string              (*  s > p  *)
+  | Abort of statement * string                (*  s >> p *)
 
 type port_kind = Input | Output
 
@@ -74,7 +74,7 @@ let await start_pos end_pos s =
   let halt = halt start_pos end_pos in
   statement start_pos end_pos (Abort (halt, s))
 
-(* to avoid schizophrenia problems for now *)
+(* TODO: need better solution to avoid schizophrenia problems for now *)
 let loop start_pos end_pos p =
   let body = sequence start_pos end_pos [ p ; p ] in
   statement start_pos end_pos (Loop body)
