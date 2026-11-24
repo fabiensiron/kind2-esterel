@@ -23,7 +23,13 @@ let keyword = function
   | "when" -> WHEN
   | "abort" -> ABORT
   | "await" -> AWAIT
+  | "sustain" -> SUSTAIN
   | "halt" -> HALT
+  | "immediate" -> IMMEDIATE
+  | "each" -> EACH
+  | "every" -> EVERY
+  | "do" -> DO
+  | "weak" -> WEAK
   | "ensures" -> ENSURES
   | "not" -> NOT
   | "or" -> OR

@@ -5,7 +5,8 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 %}
 
 %token MODULE INPUT OUTPUT
-%token NOTHING PAUSE EMIT PRESENT THEN ELSE END AWAIT HALT
+%token NOTHING PAUSE EMIT PRESENT THEN ELSE END AWAIT HALT SUSTAIN
+%token IMMEDIATE EACH EVERY DO WEAK
 %token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT
 %token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL
 %token ENSURES NOT AND OR
@@ -73,8 +74,12 @@ atomic:
     { halt $startpos $endpos }
   | EMIT; signal = IDENT
     { mk $startpos $endpos (Emit signal) }
+  | SUSTAIN; signal = IDENT
+    { sustain $startpos $endpos signal }
   | AWAIT; signal = IDENT
     { await $startpos $endpos signal }
+  | AWAIT; IMMEDIATE; signal = IDENT
+    { await_immediate $startpos $endpos signal }
   | PRESENT; signal = IDENT; THEN; yes = statement; END
     { mk $startpos $endpos
         (Present (signal, yes, mk $endpos $endpos Nothing)) }
@@ -83,6 +88,12 @@ atomic:
     { mk $startpos $endpos (Present (signal, yes, no)) }
   | LOOP; body = statement; END
     { loop $startpos $endpos body }
+  | LOOP; body = statement; EACH; signal = IDENT
+    { loop_each $startpos $endpos body signal }
+  | EVERY; signal = IDENT; DO; body=statement; END
+    { every $startpos $endpos signal body }
+  | EVERY; IMMEDIATE; signal = IDENT; DO; body=statement; END
+    { every_immediate $startpos $endpos signal body }
   | SIGNAL; names = separated_nonempty_list(COMMA, IDENT);
     IN; body = statement; END
     { mk $startpos $endpos (Signal (names, body)) }
@@ -90,9 +101,21 @@ atomic:
     { mk $startpos $endpos (Trap (name, body)) }
   | EXIT; name = IDENT
     { mk $startpos $endpos (Exit name) }
+  | WEAK; SUSPEND; body = statement; WHEN; IDENT
+    { unsupported_feature "weak suspend" $startpos $endpos }
+  | WEAK; SUSPEND; body = statement; WHEN; IMMEDIATE; IDENT
+    { unsupported_feature "weak immediate suspend" $startpos $endpos }
   | SUSPEND; body = statement; WHEN; signal = IDENT
     { mk $startpos $endpos (Suspend (body, signal)) }
+  | SUSPEND; body = statement; WHEN; IMMEDIATE; signal = IDENT
+    { suspend_immediate $startpos $endpos body signal }
+  | WEAK; ABORT; body = statement; WHEN; IDENT
+    { unsupported_feature "weak abort" $startpos $endpos }
+  | WEAK; ABORT; body = statement; WHEN; IMMEDIATE; IDENT
+    { unsupported_feature "weak immediate abort" $startpos $endpos }
   | ABORT; body = statement; WHEN; signal = IDENT
     { mk $startpos $endpos (Abort (body, signal)) }
+  | ABORT; body = statement; WHEN; IMMEDIATE; signal = IDENT
+    { abort_immediate $startpos $endpos body signal }
   | LPAREN; body = statement; RPAREN
     { body }

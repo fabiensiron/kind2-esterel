@@ -55,6 +55,12 @@ type module_decl = {
 type program = module_decl list
 
 let span start_pos end_pos = { start_pos; end_pos }
+
+exception Unsupported_feature of string * span
+
+let unsupported_feature name start_pos end_pos =
+  raise (Unsupported_feature (name, span start_pos end_pos))
+
 let statement start_pos end_pos desc =
   { desc; span = span start_pos end_pos }
 
@@ -78,3 +84,51 @@ let await start_pos end_pos s =
 let loop start_pos end_pos p =
   let body = sequence start_pos end_pos [ p ; p ] in
   statement start_pos end_pos (Loop body)
+
+let sustain start_pos end_pos s =
+  let body = sequence start_pos end_pos [
+      statement start_pos end_pos (Emit s) ;
+      statement start_pos end_pos Pause
+    ]
+  in
+  loop start_pos end_pos body
+
+let await_immediate start_pos end_pos s =
+  let nothing = statement start_pos end_pos Nothing in
+  let await = await start_pos end_pos s in
+  statement start_pos end_pos (Present (s, nothing, await))
+
+let loop_each start_pos end_pos p s =
+  let abort_body =
+    sequence start_pos end_pos
+      [ p ; halt start_pos end_pos ]
+  in
+  let body = statement start_pos end_pos (Abort (abort_body, s)) in
+  loop start_pos end_pos body
+
+let every start_pos end_pos s p =
+  sequence start_pos end_pos [
+    await start_pos end_pos s ;
+    loop_each start_pos end_pos p s
+  ]
+
+let every_immediate start_pos end_pos s p =
+  sequence start_pos end_pos [
+    await_immediate start_pos end_pos s;
+    loop_each start_pos end_pos p s
+  ]
+
+let abort_immediate start_pos end_pos p s =
+  let nothing = statement start_pos end_pos Nothing in
+  let abort = statement start_pos end_pos (Abort (p, s)) in
+  statement start_pos end_pos (Present (s, nothing, abort))
+
+let suspend_immediate start_pos end_pos p s =
+  let pause = statement start_pos end_pos Pause in
+  let nothing = statement start_pos end_pos Nothing in
+  let guard =
+    statement start_pos end_pos
+      (Present (s, pause, nothing))
+  in
+  let body = sequence start_pos end_pos [guard; p] in
+  statement start_pos end_pos (Suspend (body, s))

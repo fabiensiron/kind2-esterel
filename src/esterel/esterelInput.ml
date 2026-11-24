@@ -7,6 +7,9 @@ let parse_lexbuf lexbuf =
   | EsterelLexer.Lexer_error (pos, message) -> raise (Error (pos, message))
   | EsterelParser.Error ->
     raise (Error (Lexing.lexeme_start_p lexbuf, "syntax error"))
+  | EsterelAst.Unsupported_feature (feature, loc) ->
+    Format.eprintf "Statement %s is unsupported" feature;
+    raise (Error (Lexing.lexeme_start_p lexbuf, "unsupported feature"))
 
 let of_channel ?(filename = "") channel =
   let lexbuf = Lexing.from_channel channel in
