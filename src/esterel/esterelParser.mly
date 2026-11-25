@@ -72,6 +72,12 @@ present_case:
 present_else:
   | ELSE; body = statement { body }
 
+await_case:
+  | CASE; signal = signal_expr; action = option(case_action)
+    { { immediate = false; guard = signal; action} }
+  | CASE; IMMEDIATE; signal = signal_expr; action = option(case_action)
+    { { immediate = true; guard = signal; action} }
+
 (* Semicolon binds more tightly than parallel composition. *)
 statement:
   | branches = separated_nonempty_list(PARALLEL, sequential)
@@ -99,6 +105,12 @@ atomic:
     { await $startpos $endpos signal }
   | AWAIT; IMMEDIATE; signal = signal_expr
     { await_immediate $startpos $endpos signal }
+  | AWAIT; signal = signal_expr; DO; body = statement; END
+    { await_do $startpos $endpos signal body }
+  | AWAIT; IMMEDIATE; signal = signal_expr; DO; body = statement; END
+    { await_immediate_do $startpos $endpos signal body }
+  | AWAIT; cases = nonempty_list(await_case); END
+    { await_cases $startpos $endpos cases }
 
   (* Present statements *)
   | PRESENT; signal = signal_expr; THEN; yes = statement; END

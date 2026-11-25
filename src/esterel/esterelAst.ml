@@ -55,6 +55,12 @@ type module_decl = {
 
 type program = module_decl list
 
+type await_case = {
+  immediate : bool;
+  guard : bool_expr;
+  action : statement option;
+}
+
 let span start_pos end_pos = { start_pos; end_pos }
 
 exception Unsupported_feature of string * span
@@ -81,6 +87,12 @@ let await start_pos end_pos s =
   let halt = halt start_pos end_pos in
   statement start_pos end_pos (Abort (halt, s))
 
+let await_do start_pos end_pos s p =
+  sequence start_pos end_pos [
+    await start_pos end_pos s;
+    p
+  ]
+
 (* TODO: need better solution to avoid schizophrenia problems for now *)
 let loop start_pos end_pos p =
   let body = sequence start_pos end_pos [ p ; p ] in
@@ -98,6 +110,12 @@ let await_immediate start_pos end_pos s =
   let nothing = statement start_pos end_pos Nothing in
   let await = await start_pos end_pos s in
   statement start_pos end_pos (Present (s, nothing, await))
+
+let await_immediate_do start_pos end_pos s p =
+  sequence start_pos end_pos [
+    await_immediate start_pos end_pos s;
+    p
+  ]
 
 let loop_each start_pos end_pos p s =
   let abort_body =
@@ -146,3 +164,38 @@ let choose start_pos end_pos cases default =
        statement start_pos end_pos (Present (guard, action, rest)))
     cases default
 
+let disjunction = function
+  | [] -> invalid_arg "Empty list of guards"
+  | h :: t ->
+    List.fold_left (fun acc g -> BOr (acc, g)) h t
+
+let await_cases start_pos end_pos cases =
+  let all_guards =
+    disjunction (List.map (fun c -> c.guard) cases)
+  in
+
+  let delayed_statement =
+    sequence start_pos end_pos [
+      await start_pos end_pos all_guards;
+      choose start_pos end_pos (List.map (fun c -> c.guard, c.action) cases) None
+    ]
+  in
+  let initial_cases = List.filter (fun c -> c.immediate) cases in
+
+  match initial_cases with
+  | [] -> delayed_statement
+  | _ ->
+    let initial_guard =
+      disjunction (List.map (fun c -> c.guard) initial_cases)
+    in
+    let initial_statement =
+      choose start_pos end_pos
+        (List.map (fun c -> c.guard, c.action) initial_cases)
+        None
+    in
+    statement start_pos end_pos
+      (Present (
+          initial_guard,
+          initial_statement, (* compiled immediate cases *)
+          delayed_statement  (* compiled delayed and immediate cases *)
+        ))
