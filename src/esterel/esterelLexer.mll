@@ -13,6 +13,7 @@ let keyword = function
   | "present" -> PRESENT
   | "then" -> THEN
   | "else" -> ELSE
+  | "case" -> CASE
   | "end" -> END
   | "loop" -> LOOP
   | "signal" -> SIGNAL

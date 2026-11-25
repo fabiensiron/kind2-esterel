@@ -132,3 +132,16 @@ let suspend_immediate start_pos end_pos p s =
   in
   let body = sequence start_pos end_pos [guard; p] in
   statement start_pos end_pos (Suspend (body, s))
+
+let choose start_pos end_pos cases default =
+  let default =
+    Option.value ~default:(statement start_pos end_pos Nothing) default
+  in
+  List.fold_right
+    (fun (guard, action) rest ->
+       let action =
+         Option.value ~default:(statement start_pos end_pos Nothing) action
+       in
+       statement start_pos end_pos (Present (guard, action, rest)))
+    cases default
+
