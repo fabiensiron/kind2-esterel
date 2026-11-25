@@ -12,6 +12,7 @@ type statement = {
 }
 
 and bool_expr =
+  | BTrue
   | BSignal of string
   | BNot of bool_expr
   | BAnd of bool_expr * bool_expr

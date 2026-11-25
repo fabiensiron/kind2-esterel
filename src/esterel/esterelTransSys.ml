@@ -206,6 +206,7 @@ let rec has_instantaneous_loop (tmap : int TMap.t) p =
 (* ************************************************************************** *)
 
 let rec compile_bool env = function
+  | Ast.BTrue -> T.t_true
   | Ast.BSignal name -> (find_signal env name).presence
   | Ast.BNot p -> T.mk_not (compile_bool env p)
   | Ast.BAnd (p, q) -> T.mk_and [ compile_bool env p; compile_bool env q ]

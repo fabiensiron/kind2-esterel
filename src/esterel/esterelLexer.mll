@@ -7,6 +7,7 @@ let keyword = function
   | "module" -> MODULE
   | "input" -> INPUT
   | "output" -> OUTPUT
+  | "tick" -> TICK
   | "nothing" -> NOTHING
   | "pause" -> PAUSE
   | "emit" -> EMIT

@@ -6,7 +6,7 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 
 %token MODULE INPUT OUTPUT
 %token NOTHING PAUSE EMIT PRESENT THEN ELSE END AWAIT HALT SUSTAIN
-%token IMMEDIATE EACH EVERY DO WEAK
+%token IMMEDIATE EACH EVERY DO WEAK TICK
 %token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE
 %token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL LBRACKET RBRACKET
 %token ENSURES NOT AND OR
@@ -52,11 +52,13 @@ bool_and:
   | e = bool_unary { e }
 
 bool_unary:
+  | TICK { BTrue }
   | NOT; e = bool_unary { BNot e }
   | LPAREN; e = bool_expr; RPAREN { e }
   | name = IDENT { BSignal name }
 
 signal_expr:
+  | TICK { BTrue }
   | name = IDENT { BSignal name }
   | LBRACKET; e = bool_expr; RBRACKET { e }
 
