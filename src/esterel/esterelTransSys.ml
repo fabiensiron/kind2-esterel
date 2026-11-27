@@ -16,6 +16,7 @@ let unsupported message = raise (Not_implemented message)
 
 module KSet = Set.Make(Int)
 module TMap = Map.Make(String)
+module MMap = Map.Make(String)
 
 type equation = {
   lhs : SV.t ;
@@ -30,6 +31,7 @@ type register = {
 
 type context = {
   scope : Scope.t;
+  modules : Ast.module_decl MMap.t ;
   mutable counter : int;
   mutable equations : equation list ;
   mutable registers : register list ;
@@ -82,6 +84,11 @@ let find_signal env name =
   | Some signal -> signal
   | None -> unsupported ("Undeclared signal: " ^ name)
 
+let find_module modules name =
+  match MMap.find_opt name modules with
+  | Some m -> m
+  | None -> unsupported ("Unknown module: " ^ name)
+
 let add_register ?(init=false) ctx ~state ~next =
   ctx.registers <- { init ; state ; next } :: ctx.registers
 
@@ -133,6 +140,39 @@ let parallel_max ~go left right =
 (* TODO: write a synchronizer for integers ? *)
 
 (* ************************************************************************** *)
+(*                            Modularity                                      *)
+(* ************************************************************************** *)
+
+let interface_names (m : Ast.module_decl) =
+  let names = List.concat_map (fun (p : Ast.port_decl) -> p.names) m.ports in
+  if List.length names <> List.length (List.sort_uniq String.compare names) then
+    unsupported ("Duplicate interface signal in module: " ^ m.name);
+  names
+
+let bind_signals env (m : Ast.module_decl) renamings =
+  let names = interface_names m in
+  let bindings =
+    List.fold_left
+      (fun bindings (formal, actual) ->
+         if not (List.mem formal names) then
+           unsupported (Printf.sprintf "Unknown interface signal: %s.%s" m.name formal);
+         if List.mem_assoc formal bindings then
+           unsupported (Printf.sprintf "Duplicate signal renaming: %s" formal);
+         (formal, actual)::bindings
+      )
+      [] renamings
+  in
+  List.map
+    (fun formal ->
+       let actual =
+         match List.assoc_opt formal bindings with
+         | Some actual -> actual
+         | None -> formal
+       in
+    formal, find_signal env actual)
+    names
+
+(* ************************************************************************** *)
 (*                           Static Checks                                    *)
 (* ************************************************************************** *)
 
@@ -182,6 +222,7 @@ let rec compute_kset (tmap : int TMap.t) stmt : KSet.t =
     let tmap = enter_trap t tmap in
     KSet.map (fun elt -> down elt) @@ compute_kset tmap p
   | Signal (_, p) | Suspend (p, _) | Abort (p, _) -> compute_kset tmap p
+  | Run _ -> (* TODO *) KSet.singleton 1
 
 (* TODO: to factorize *)
 
@@ -200,6 +241,7 @@ let rec has_instantaneous_loop (tmap : int TMap.t) p =
   | Loop p ->
     if has_instantaneous_loop tmap p then true
     else KSet.mem 0 @@ compute_kset tmap p
+  | Run _ -> (* TODO *) false
 
 (* ************************************************************************** *)
 (*                         Compilation of Properties                          *)
@@ -282,6 +324,7 @@ let rec compile (ctx: context) (env: env) (ctrl: control) (p : Ast.statement) : 
   | Ast.Parallel ps ->
     compile_parallel ctx env ctrl ps
   | Ast.Trap (t, p) -> compile_trap ctx env ctrl (t, p)
+  | Ast.Run instance -> compile_run ctx env ctrl instance
 
 and compile_pause (ctx: context) (env: env) (ctrl: control) p : result =
   let name = fresh_name ctx "r" in
@@ -456,6 +499,12 @@ and compile_parallel (ctx: context) (env: env) (ctrl: control) ps : result =
          let right = compile ctx env ctrl branch in
          parallel_max ~go:ctrl.go acc right) left ps
 
+and compile_run (ctx: context) (env: env) (ctrl: control) inst : result =
+  let m = find_module ctx.modules inst.Ast.name in
+  let signals = bind_signals env m inst.Ast.renamings in
+  let env = { signals ; traps = TMap.empty } in
+  compile ctx env ctrl m.Ast.body
+
 (* ************************************************************************** *)
 (*                             Build Transition System                        *)
 (* ************************************************************************** *)
@@ -484,6 +533,14 @@ let update_registers ctx =
     (fun sv ->
        T.mk_eq [ next sv.state ; sv.next ])
     ctx.registers
+
+let collect_modules (prog : Ast.program) =
+  List.fold_left
+    (fun modules (m : Ast.module_decl) ->
+       if MMap.mem m.name modules then unsupported ("Duplicate module: " ^ m.name);
+       MMap.add m.name m modules
+    )
+    TMap.empty prog
 
 let rec mk_subsystem map sys =
   let scope = TransSys.scope_of_trans_sys sys in
@@ -515,12 +572,14 @@ let mk_predicate args =
     (List.map V.type_of_var args)
     Type.t_bool
 
+(* For now, only select last module *)
+let rec select_main = function
+  | [m] -> m
+  | m::ms -> select_main ms
+  | _ -> unsupported "Expected exactly one Esterel module"
+
 let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
-  let m =
-    match program with
-    | [m] -> m
-    | _ -> unsupported "Expected exactly one Esterel module"
-  in
+  let m = select_main program in
   if has_instantaneous_loop TMap.empty m.body then
     unsupported "Program contains a potentially instantaneous loop";
 
@@ -546,10 +605,12 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
   let inputs = List.map (mk_port ~is_input:true) input_names in
   let outputs = List.map (mk_port ~is_input:false) output_names in
   let init_flag = SV.mk_init_flag scope in
+  let modules = collect_modules program in
 
   let ctxt = {
     scope;
     counter = 0;
+    modules = modules;
     equations = [];
     registers = [];
     wires = [];

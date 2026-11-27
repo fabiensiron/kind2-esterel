@@ -1,0 +1,11 @@
+module Bits:
+  input Bit0, Bit1;
+  output Load, Store, Error;
+
+  present
+    case [Bit0 and Bit1] do emit Load
+    case [Bit0 and not Bit1] do emit Store
+    case [not Bit0 and Bit1] -- Noop
+    else emit Error
+  end
+end module

@@ -1,0 +1,25 @@
+module Relay:
+  input I;
+  output O;
+
+  loop
+    present I then
+      emit O
+    end;
+    pause
+  end loop
+end module
+
+module Main:
+  input I;
+  output O;
+
+  ensures correct:
+    (I and O) or (not I and not O);
+
+  signal S in
+    run Relay [signal S / O]
+    ||
+    run Relay [signal S / I]
+  end signal
+end module

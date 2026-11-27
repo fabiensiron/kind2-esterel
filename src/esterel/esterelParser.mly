@@ -6,8 +6,8 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 
 %token MODULE END_MODULE INPUT OUTPUT RELATION
 %token NOTHING PAUSE EMIT PRESENT THEN ELSE END AWAIT HALT SUSTAIN
-%token IMMEDIATE EACH EVERY DO WEAK TICK HASH IMPLIES
-%token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE
+%token IMMEDIATE EACH EVERY DO WEAK TICK HASH IMPLIES SLASH
+%token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE RUN
 %token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL LBRACKET RBRACKET
 %token ENSURES NOT AND OR PRE
 %token <string> IDENT
@@ -23,7 +23,7 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 
 (* main rule *)
 program:
-  | modules = nonempty_list(module_decl); EOF { List.rev modules }
+  | modules = nonempty_list(module_decl); EOF { modules }
 
 module_decl:
   | MODULE; name = IDENT; COLON;
@@ -101,6 +101,16 @@ await_case:
     { { immediate = false; guard = signal; action} }
   | CASE; IMMEDIATE; signal = signal_expr; action = option(case_action)
     { { immediate = true; guard = signal; action} }
+
+signal_renaming:
+  | actual = IDENT; SLASH; formal = IDENT { (formal, actual) }
+
+renaming_group:
+  | SIGNAL; rs = separated_nonempty_list(COMMA, signal_renaming) { rs }
+
+renamings:
+  | LBRACKET; groups = separated_nonempty_list(SEMICOLON, renaming_group); RBRACKET
+    { List.concat groups }
 
 (* Semicolon binds more tightly than parallel composition. *)
 statement:
@@ -191,6 +201,12 @@ atomic:
     { mk $startpos $endpos (Abort (body, signal)) }
   | ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr
     { abort_immediate $startpos $endpos body signal }
+
+  (* Module run *)
+  | RUN; name = IDENT; renamings = loption(renamings)
+    { mk $startpos $endpos (Run { instance = None ; name ; renamings}) }
+  | RUN; inst = IDENT; SLASH; name = IDENT; renamings = loption(renamings)
+    { mk $startpos $endpos (Run { instance = Some inst ; name ; renamings }) }
 
   (* Misc *)
   | LPAREN; body = statement; RPAREN

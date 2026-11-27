@@ -1,0 +1,14 @@
+module Awaiting:
+  input Second;
+  input Meter;
+  input Button;
+  output Beep;
+
+  await Second do emit Beep end;
+  await
+    case Second do emit Beep
+    case immediate Meter
+    case Button do emit Beep
+  end;
+  emit Beep
+end module

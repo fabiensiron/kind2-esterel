@@ -18,6 +18,7 @@ let keyword = function
   | "end" -> END
   | "loop" -> LOOP
   | "signal" -> SIGNAL
+  | "run" -> RUN
   | "pre" -> PRE
   | "in" -> IN
   | "trap" -> TRAP
@@ -52,6 +53,7 @@ rule raw_token = parse
   | "||" { PARALLEL }
   | "=>" { IMPLIES }
   | "#" { HASH }
+  | "/" { SLASH }
   | ':' { COLON }
   | ';' { SEMICOLON }
   | ',' { COMMA }

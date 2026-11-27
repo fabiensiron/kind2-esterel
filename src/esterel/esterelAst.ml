@@ -6,6 +6,12 @@ type span = {
   end_pos : Lexing.position;
 }
 
+type module_instance = {
+  instance : string option ;
+  name : string ;
+  renamings : (string * string) list ;
+}
+
 type statement = {
   desc : statement_desc;
   span : span;
@@ -32,6 +38,7 @@ and statement_desc =                              (*  Process Calculus *)
   | Exit of string                                (*  k (k >= 2) *)
   | Suspend of statement * bool_expr              (*  s > p  *)
   | Abort of statement * bool_expr                (*  s >> p *)
+  | Run of module_instance                        (*  not part of the kernel *)
 
 and relation_expr =
   | RImplication of string * string
