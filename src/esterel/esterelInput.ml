@@ -3,7 +3,7 @@
 exception Error of Lexing.position * string
 
 let parse_lexbuf lexbuf =
-  try EsterelParser.program EsterelLexer.token lexbuf with
+  try EsterelParser.program (EsterelLexer.make_token ()) lexbuf with
   | EsterelLexer.Lexer_error (pos, message) -> raise (Error (pos, message))
   | EsterelParser.Error ->
     raise (Error (Lexing.lexeme_start_p lexbuf, "syntax error"))

@@ -4,29 +4,53 @@ open EsterelAst
 let mk start_pos end_pos desc = statement start_pos end_pos desc
 %}
 
-%token MODULE INPUT OUTPUT
+%token MODULE END_MODULE INPUT OUTPUT RELATION
 %token NOTHING PAUSE EMIT PRESENT THEN ELSE END AWAIT HALT SUSTAIN
-%token IMMEDIATE EACH EVERY DO WEAK TICK
+%token IMMEDIATE EACH EVERY DO WEAK TICK HASH IMPLIES
 %token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE
 %token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL LBRACKET RBRACKET
-%token ENSURES NOT AND OR
+%token ENSURES NOT AND OR PRE
 %token <string> IDENT
 %token EOF
 
 %start <EsterelAst.program> program
 
 %%
+(* utils *)
+%inline separated_or_terminated_nonempty_list(sep, X):
+  | xs = separated_nonempty_list(sep, X) { xs }
+  | xs = nonempty_list(terminated(X, sep)) { xs }
 
+(* main rule *)
 program:
-  | modules = nonempty_list(module_decl); EOF { modules }
+  | modules = nonempty_list(module_decl); EOF { List.rev modules }
 
 module_decl:
   | MODULE; name = IDENT; COLON;
     ports = list(port_decl);
+    relations = list(relation_decl); (* TODO: allow unordered module interface components *)
     properties = list(property_decl);
     body = statement;
-    END; MODULE
-    { { name; ports; properties ; body ; span = span $startpos $endpos } }
+    END; option(END_MODULE)
+    {
+      {
+        name; ports;
+        relations = List.concat relations;
+        properties ;
+        body ;
+        span = span $startpos $endpos
+      }
+    }
+
+relation_decl:
+  | RELATION; relations = separated_nonempty_list(COMMA, relation); SEMICOLON
+    { relations }
+
+relation:
+  | lhs = IDENT; IMPLIES; rhs = IDENT
+    { { expr = RImplication (lhs, rhs) ; span = span $startpos $endpos } }
+  | first = IDENT; HASH; rest = separated_nonempty_list(HASH, IDENT)
+    { { expr = RExclusion (first :: rest) ; span = span $startpos $endpos } }
 
 property_decl:
   | ENSURES; name = IDENT; COLON;
@@ -55,11 +79,11 @@ bool_unary:
   | TICK { BTrue }
   | NOT; e = bool_unary { BNot e }
   | LPAREN; e = bool_expr; RPAREN { e }
+  | PRE; LPAREN; e = bool_expr; RPAREN { BPre e }
   | name = IDENT { BSignal name }
 
 signal_expr:
-  | TICK { BTrue }
-  | name = IDENT { BSignal name }
+  | e = bool_expr { e }
   | LBRACKET; e = bool_expr; RBRACKET { e }
 
 case_action:
@@ -84,7 +108,7 @@ statement:
     { parallel $startpos $endpos branches }
 
 sequential:
-  | parts = separated_nonempty_list(SEMICOLON, atomic)
+  | parts = separated_or_terminated_nonempty_list(SEMICOLON, atomic)
     { sequence $startpos $endpos parts }
 
 atomic:
@@ -105,44 +129,45 @@ atomic:
     { await $startpos $endpos signal }
   | AWAIT; IMMEDIATE; signal = signal_expr
     { await_immediate $startpos $endpos signal }
-  | AWAIT; signal = signal_expr; DO; body = statement; END
+  | AWAIT; signal = signal_expr; DO; body = statement; END; option(AWAIT)
     { await_do $startpos $endpos signal body }
-  | AWAIT; IMMEDIATE; signal = signal_expr; DO; body = statement; END
+  | AWAIT; IMMEDIATE; signal = signal_expr; DO; body = statement; END; option(AWAIT)
     { await_immediate_do $startpos $endpos signal body }
-  | AWAIT; cases = nonempty_list(await_case); END
+  | AWAIT; cases = nonempty_list(await_case); END; option(AWAIT)
     { await_cases $startpos $endpos cases }
 
   (* Present statements *)
-  | PRESENT; signal = signal_expr; THEN; yes = statement; END
+  | PRESENT; signal = signal_expr; END; option(PRESENT) { mk $startpos $endpos Nothing }
+  | PRESENT; signal = signal_expr; THEN; yes = statement; END; option(PRESENT)
     { mk $startpos $endpos
         (Present (signal, yes, mk $endpos $endpos Nothing)) }
-  | PRESENT; signal = signal_expr; ELSE; no = statement; END
+  | PRESENT; signal = signal_expr; ELSE; no = statement; END; option(PRESENT)
     { mk $startpos $endpos
         (Present (signal, mk $endpos $endpos Nothing, no)) }
   | PRESENT; signal = signal_expr; THEN; yes = statement;
-    ELSE; no = statement; END
+    ELSE; no = statement; END; option(PRESENT)
     { mk $startpos $endpos (Present (signal, yes, no)) }
   | PRESENT; cases = nonempty_list(present_case);
-    default = option(present_else); END
+    default = option(present_else); END; option(PRESENT)
     { choose $startpos $endpos cases default }
 
   (* Loop statements *)
-  | LOOP; body = statement; END
+  | LOOP; body = statement; END; option(LOOP)
     { loop $startpos $endpos body }
-  | LOOP; body = statement; EACH; signal = signal_expr
+  | LOOP; body = statement; EACH; signal = signal_expr; option(LOOP)
     { loop_each $startpos $endpos body signal }
-  | EVERY; signal = signal_expr; DO; body=statement; END
+  | EVERY; signal = signal_expr; DO; body=statement; END; option(EVERY)
     { every $startpos $endpos signal body }
-  | EVERY; IMMEDIATE; signal = signal_expr; DO; body=statement; END
+  | EVERY; IMMEDIATE; signal = signal_expr; DO; body=statement; END; option(EVERY)
     { every_immediate $startpos $endpos signal body }
 
   (* Declaration statements *)
   | SIGNAL; names = separated_nonempty_list(COMMA, IDENT);
-    IN; body = statement; END
+    IN; body = statement; END; option(SIGNAL)
     { mk $startpos $endpos (Signal (names, body)) }
 
   (* Traps statements *)
-  | TRAP; name = IDENT; IN; body = statement; END
+  | TRAP; name = IDENT; IN; body = statement; END; option(TRAP)
     { mk $startpos $endpos (Trap (name, body)) }
   | EXIT; name = IDENT
     { mk $startpos $endpos (Exit name) }

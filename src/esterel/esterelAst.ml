@@ -13,6 +13,7 @@ type statement = {
 
 and bool_expr =
   | BTrue
+  | BPre of bool_expr
   | BSignal of string
   | BNot of bool_expr
   | BAnd of bool_expr * bool_expr
@@ -32,11 +33,20 @@ and statement_desc =                              (*  Process Calculus *)
   | Suspend of statement * bool_expr              (*  s > p  *)
   | Abort of statement * bool_expr                (*  s >> p *)
 
+and relation_expr =
+  | RImplication of string * string
+  | RExclusion of string list
+
 type port_kind = Input | Output
 
 type port_decl = {
   kind : port_kind;
   names : string list;
+}
+
+type relation_decl = {
+  expr : relation_expr ;
+  span : span ;
 }
 
 type property_decl = {
@@ -48,6 +58,7 @@ type property_decl = {
 type module_decl = {
   name : string;
   ports : port_decl list;
+  relations : relation_decl list ;
   properties : property_decl list ;
   body : statement;
   span : span;

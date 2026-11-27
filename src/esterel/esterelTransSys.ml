@@ -205,19 +205,48 @@ let rec has_instantaneous_loop (tmap : int TMap.t) p =
 (*                         Compilation of Properties                          *)
 (* ************************************************************************** *)
 
-let rec compile_bool env = function
+let rec compile_exclusive env = function
+  | [] | [_] -> T.t_true
+  | x :: xs ->
+    let x = find_signal env x in
+    T.mk_and (
+      compile_exclusive env xs ::
+      List.map (fun y ->
+          let y = find_signal env y in
+          T.mk_not @@ T.mk_and [ x.presence ; y.presence ])
+        xs)
+
+let compile_relation env (rel: Ast.relation_decl) =
+  match rel.Ast.expr with
+  | Ast.RImplication (lhs, rhs) ->
+    let lhs = find_signal env lhs in
+    let rhs = find_signal env rhs in
+    T.mk_or [ T.mk_not lhs.presence ; rhs.presence ]
+  | Ast.RExclusion names ->
+    compile_exclusive env names
+
+let rec compile_pre ctx env name =
+  (* TODO: not correct in suspension, or schizophrenia scenarios *)
+  let signal = find_signal env name in
+  let state = SV.mk_state_var (fresh_name ctx "pre") ctx.scope Type.t_bool in
+  add_register ctx ~state ~next:signal.presence;
+  current state
+
+and compile_bool ctx env = function
   | Ast.BTrue -> T.t_true
   | Ast.BSignal name -> (find_signal env name).presence
-  | Ast.BNot p -> T.mk_not (compile_bool env p)
-  | Ast.BAnd (p, q) -> T.mk_and [ compile_bool env p; compile_bool env q ]
-  | Ast.BOr (p, q) -> T.mk_or [ compile_bool env p; compile_bool env q ]
+  | Ast.BPre (Ast.BSignal name) -> compile_pre ctx env name
+  | Ast.BNot p -> T.mk_not (compile_bool ctx env p)
+  | Ast.BAnd (p, q) -> T.mk_and [ compile_bool ctx env p; compile_bool ctx env q ]
+  | Ast.BOr (p, q) -> T.mk_or [ compile_bool ctx env p; compile_bool ctx env q ]
+  | Ast.BPre _ -> failwith "Pre operators is only supported on signals"
 
-let compile_property env (p: Ast.property_decl) =
+let compile_property ctx env (p: Ast.property_decl) =
   Property.{
     prop_name = p.Ast.name;
     prop_source = PropAnnot Lib.dummy_pos;
     prop_kind = Invariant ;
-    prop_term = compile_bool env p.Ast.expr;
+    prop_term = compile_bool ctx env p.Ast.expr;
     prop_status = PropUnknown ;
     prop_expr = None;
   }
@@ -291,7 +320,7 @@ and compile_trap (ctx: context) (env: env) (ctrl: control) (t, p) : result =
   { res with k }
 
 and compile_suspend (ctx: context) (env: env) (ctrl: control) (p, s) : result =
-  let s = compile_bool env s in
+  let s = compile_bool ctx env s in
   let sel_wire = fresh_wire ctx "sel" in
   let sel = current sel_wire in
   let res =
@@ -312,7 +341,7 @@ and compile_suspend (ctx: context) (env: env) (ctrl: control) (p, s) : result =
   { res with k }
 
 and compile_abort (ctx: context) (env: env) (ctrl: control) (p, s) : result =
-  let s = compile_bool env s in
+  let s = compile_bool ctx env s in
   let sel_wire = fresh_wire ctx "sel" in
   let sel = current sel_wire in
   let res =
@@ -394,7 +423,7 @@ and compile_sequence (ctx: context) (env: env) (ctrl: control) ps : result =
     { sel ; k }
 
 and compile_present (ctx: context) (env: env) (ctrl: control) (s, p1, p2) : result =
-  let cond = compile_bool env s in
+  let cond = compile_bool ctx env s in
   let res_then =
     compile ctx env
       { ctrl with go = T.mk_and [ ctrl.go ; cond ] }
@@ -559,7 +588,11 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
      @ ctxt.wires)
   in
 
-  let current_equations = combinatorial_equations ctxt env outputs in
+  let relations = List.map (compile_relation env) m.relations in
+  let properties = List.map (compile_property ctxt env) m.properties in
+
+
+  let current_equations = (combinatorial_equations ctxt env outputs) @ relations in
   let next_equations = List.map (T.bump_state Numeral.one) current_equations in
 
   let init =
@@ -582,8 +615,6 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
 
   let init_uf = mk_predicate init_args in
   let trans_uf = mk_predicate trans_args in
-
-  let properties = List.map (compile_property env) m.properties in
 
   let sys, _ =
     TransSys.mk_trans_sys

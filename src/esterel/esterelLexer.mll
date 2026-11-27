@@ -18,6 +18,7 @@ let keyword = function
   | "end" -> END
   | "loop" -> LOOP
   | "signal" -> SIGNAL
+  | "pre" -> PRE
   | "in" -> IN
   | "trap" -> TRAP
   | "exit" -> EXIT
@@ -33,6 +34,7 @@ let keyword = function
   | "do" -> DO
   | "weak" -> WEAK
   | "ensures" -> ENSURES
+  | "relation" -> RELATION
   | "not" -> NOT
   | "or" -> OR
   | "and" -> AND
@@ -42,12 +44,14 @@ let keyword = function
 let identifier = ['a'-'z' 'A'-'Z' '_'] ['a'-'z' 'A'-'Z' '0'-'9' '_']*
 let space = [' ' '\t' '\r']+
 
-rule token = parse
-  | space { token lexbuf }
-  | '\n' { Lexing.new_line lexbuf; token lexbuf }
-  | "--" [^ '\n']* { token lexbuf }
-  | "/*" { comment lexbuf; token lexbuf }
+rule raw_token = parse
+  | space { raw_token lexbuf }
+  | '\n' { Lexing.new_line lexbuf; raw_token lexbuf }
+  | "--" [^ '\n']* { raw_token lexbuf }
+  | "/*" { comment lexbuf; raw_token lexbuf }
   | "||" { PARALLEL }
+  | "=>" { IMPLIES }
+  | "#" { HASH }
   | ':' { COLON }
   | ';' { SEMICOLON }
   | ',' { COMMA }
@@ -71,3 +75,50 @@ and comment = parse
         "unterminated comment"))
     }
   | _ { comment lexbuf }
+
+{
+type located_token = {
+  token : EsterelParser.token;
+  start_pos : Lexing.position;
+  end_pos : Lexing.position;
+}
+
+let read_token lexbuf =
+  let token = raw_token lexbuf in
+  {
+    token;
+    start_pos = Lexing.lexeme_start_p lexbuf;
+    end_pos = Lexing.lexeme_end_p lexbuf;
+  }
+
+let restore_position lexbuf t =
+  lexbuf.Lexing.lex_start_p <- t.start_pos;
+  lexbuf.Lexing.lex_curr_p <- t.end_pos
+
+let make_token () =
+  let pending = ref None in
+  let next lexbuf =
+    match !pending with
+    | None -> read_token lexbuf
+    | Some t ->
+      pending := None;
+      restore_position lexbuf t;
+      t
+  in
+  fun lexbuf ->
+    let current = next lexbuf in
+    let token =
+      match current.token with
+      | MODULE ->
+          let lookahead = read_token lexbuf in
+          pending := Some lookahead;
+          begin match lookahead.token with
+          | IDENT _ -> MODULE
+          | _ -> END_MODULE
+          end
+      | token -> token
+    in
+
+    restore_position lexbuf current;
+    token
+}
