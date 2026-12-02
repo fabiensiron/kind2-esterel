@@ -1,0 +1,28 @@
+module AbortCountCases:
+  output Running, First, Second, Expected;
+
+  ensures first_unreachable: not First;
+
+  ensures preemption:
+    not (Running and Second);
+
+  ensures correct:
+    (Second and Expected) or
+    (not Second and not Expected);
+
+  [
+    abort
+      sustain Running
+    when
+      case 5 tick do emit First
+      case 3 tick do emit Second
+    end abort
+  ]
+  ||
+  [
+    pause;
+    pause;
+    pause;
+    emit Expected
+  ]
+end module

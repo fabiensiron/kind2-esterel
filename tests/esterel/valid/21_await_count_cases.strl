@@ -1,0 +1,23 @@
+module AwaitCountCases:
+  output First, Second, Expected;
+
+  ensures priority: not Second;
+
+  ensures correct:
+    (First and Expected) or
+    (not First and not Expected);
+
+  [
+    await
+      case 3 tick do emit First
+      case 3 tick do emit Second
+    end await
+  ]
+  ||
+  [
+    pause;
+    pause;
+    pause;
+    emit Expected
+  ]
+end module

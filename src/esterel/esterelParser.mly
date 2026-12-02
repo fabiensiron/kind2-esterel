@@ -99,15 +99,19 @@ present_else:
 
 await_case:
   | CASE; signal = signal_expr; action = option(case_action)
-    { { immediate = false; guard = signal; action} }
+    { { immediate = false; count = 1;  guard = signal; action} }
+  | CASE; n = INTEGER; signal = signal_expr; action = option(case_action)
+    { { immediate = false; count = n;  guard = signal; action} }
   | CASE; IMMEDIATE; signal = signal_expr; action = option(case_action)
-    { { immediate = true; guard = signal; action} }
+    { { immediate = true; count = 1; guard = signal; action} }
 
 abort_case:
   | CASE; signal = signal_expr; action = option(case_action)
-    { { immediate = false; guard = signal; action} }
+    { { immediate = false; count = 1; guard = signal; action} }
+  | CASE; n = INTEGER; signal = signal_expr; action = option(case_action)
+    { { immediate = false; count = n;  guard = signal; action} }
   | CASE; IMMEDIATE; signal = signal_expr; action = option(case_action)
-    { { immediate = true; guard = signal; action} }
+    { { immediate = true; count = 1; guard = signal; action} }
 
 signal_renaming:
   | actual = IDENT; SLASH; formal = IDENT { (formal, actual) }
@@ -150,10 +154,12 @@ atomic:
     { await_count $startpos $endpos n signal }
   | AWAIT; signal = signal_expr; DO; body = statement; END; option(AWAIT)
     { await_do $startpos $endpos signal body }
+  | AWAIT; n = INTEGER; signal = signal_expr; DO; body = statement; END; option(AWAIT)
+    { await_do_count $startpos $endpos n signal body }
   | AWAIT; IMMEDIATE; signal = signal_expr; DO; body = statement; END; option(AWAIT)
     { await_immediate_do $startpos $endpos signal body }
   | AWAIT; cases = nonempty_list(await_case); END; option(AWAIT)
-    { await_cases $startpos $endpos cases }
+    { await_count_cases $startpos $endpos cases }
 
   (* Present statements *)
   | PRESENT; signal = signal_expr; END; option(PRESENT) { mk $startpos $endpos Nothing }
@@ -209,40 +215,62 @@ atomic:
     { weak_abort $startpos $endpos body signal }
   | WEAK; ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr
     { weak_abort_immediate $startpos $endpos body signal }
+  | WEAK; ABORT; body = statement; WHEN; n = INTEGER; signal = signal_expr
+    {
+      weak_abort_count_cases $startpos $endpos body
+        [{ immediate = false ; count = 1; guard = signal; action = None}]
+    }
   | WEAK; ABORT; body = statement; WHEN; signal = signal_expr; DO;
     handler_body = statement; END; option(ABORT)
     {
       weak_abort_cases $startpos $endpos body
-        [{ immediate = false ; guard = signal ; action = Some handler_body }]
+        [{ immediate = false ; count = 1 ;  guard = signal ; action = Some handler_body }]
+    }
+  | WEAK; ABORT; body = statement; WHEN; n = INTEGER; signal = signal_expr; DO;
+    handler_body = statement; END; option(ABORT)
+    {
+      weak_abort_count_cases $startpos $endpos body
+        [{ immediate = false ; count = n ;  guard = signal ; action = Some handler_body }]
     }
   | WEAK; ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr; DO;
     handler_body = statement; END; option(ABORT)
     {
       weak_abort_cases $startpos $endpos body
-        [{ immediate = true ; guard = signal ; action = Some handler_body }]
+        [{ immediate = true ; count = 1 ; guard = signal ; action = Some handler_body }]
     }
   | WEAK; ABORT; body = statement; WHEN; cases = nonempty_list(abort_case);
     END; option(ABORT);
-    { weak_abort_cases $startpos $endpos body cases }
+    { weak_abort_count_cases $startpos $endpos body cases }
   | ABORT; body = statement; WHEN; signal = signal_expr
     { mk $startpos $endpos (Abort (body, signal)) }
+  | ABORT; body = statement; WHEN; n = INTEGER; signal = signal_expr
+    {
+      abort_count_cases $startpos $endpos body
+        [{ immediate = false ; count = n; guard = signal; action = None}]
+    }
   | ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr
     { abort_immediate $startpos $endpos body signal }
   | ABORT; body = statement; WHEN; signal = signal_expr; DO;
     handler_body = statement; END; option(ABORT)
     {
       abort_cases $startpos $endpos body
-        [{ immediate = false ; guard = signal ; action = Some handler_body }]
+        [{ immediate = false ; count = 1 ; guard = signal ; action = Some handler_body }]
+    }
+  | ABORT; body = statement; WHEN; n = INTEGER; signal = signal_expr; DO;
+    handler_body = statement; END; option(ABORT)
+    {
+      abort_count_cases $startpos $endpos body
+        [{ immediate = false ; count = n ; guard = signal ; action = Some handler_body }]
     }
   | ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr; DO;
     handler_body = statement; END; option(ABORT)
     {
       abort_cases $startpos $endpos body
-        [{ immediate = true ; guard = signal ; action = Some handler_body }]
+        [{ immediate = true ; count = 1 ; guard = signal ; action = Some handler_body }]
     }
   | ABORT; body = statement; WHEN; cases = nonempty_list(abort_case);
     END; option(ABORT);
-    { abort_cases $startpos $endpos body cases }
+    { abort_count_cases $startpos $endpos body cases }
 
   (* Module run *)
   | RUN; name = IDENT; renamings = loption(renamings)

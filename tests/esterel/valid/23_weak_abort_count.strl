@@ -1,0 +1,25 @@
+module WeakAbortCount:
+  output Running, Done, Expected;
+
+  ensures weak_preemption:
+    not Done or Running;
+
+  ensures correct:
+    (Done and Expected) or
+    (not Done and not Expected);
+
+  [
+    weak abort
+      sustain Running
+    when 3 tick do
+      emit Done
+    end abort
+  ]
+  ||
+  [
+    pause;
+    pause;
+    pause;
+    emit Expected
+  ]
+end module

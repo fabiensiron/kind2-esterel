@@ -75,6 +75,7 @@ type program = module_decl list
 
 type await_case = {
   immediate : bool;
+  count : int;
   guard : bool_expr;
   action : statement option;
 }
@@ -372,3 +373,70 @@ let await_count start_pos end_pos n s =
         (fun _ -> await start_pos end_pos s)
     )
 
+let with_counted_cases start_pos end_pos build cases =
+  let mk = statement start_pos end_pos in
+  let seq = sequence start_pos end_pos in
+  let par = parallel start_pos end_pos in
+
+  let cases, monitors =
+    List.split @@
+      List.map
+        (fun c ->
+           if c.count <= 1 then { c with count = 1 }, None
+           else
+             let name = fresh_trap () in
+             let monitor = seq [
+                 await_count start_pos end_pos c.count c.guard;
+                 mk (Emit name)
+               ]
+             in
+             { c with count = 1; guard = BSignal name }, Some (name, monitor))
+        cases
+  in
+  let monitors = List.filter_map Fun.id monitors in
+  match monitors with
+  | [] -> build cases
+  | _ ->
+    let finished = fresh_trap () in
+    let cases, handlers =
+      List.split @@
+        List.map
+          (fun c ->
+             match c.action with
+             | None -> c, None
+             | Some action ->
+               let name = fresh_trap () in
+               { c with action = Some (mk (Exit name)) }, Some (name, action))
+          cases
+    in
+    let main = seq [ build cases; mk (Exit finished) ] in
+    let body =
+      mk @@
+      Signal (List.map fst monitors,
+              mk @@ Trap (finished, par (main :: List.map snd monitors)))
+    in
+    List.fold_right
+      (fun (name, action) body ->
+         trap_handle start_pos end_pos name name body action)
+      (List.filter_map Fun.id handlers) body
+
+let await_do_count start_pos end_pos n s p =
+  sequence start_pos end_pos [
+    await_count start_pos end_pos n s;
+    p
+  ]
+
+let await_count_cases start_pos end_pos cases =
+  with_counted_cases start_pos end_pos
+    (await_cases start_pos end_pos)
+    cases
+
+let abort_count_cases start_pos end_pos p cases =
+  with_counted_cases start_pos end_pos
+    (abort_cases start_pos end_pos p)
+    cases
+
+let weak_abort_count_cases start_pos end_pos p cases =
+  with_counted_cases start_pos end_pos
+    (weak_abort_cases start_pos end_pos p)
+    cases

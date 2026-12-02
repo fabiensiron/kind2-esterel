@@ -1,0 +1,24 @@
+module AbortCount:
+  output Running, Done, Expected;
+
+  ensures preemption:
+    not (Running and Done);
+
+  ensures correct:
+    (Done and Expected) or
+    (not Done and not Expected);
+
+  [
+    abort
+      sustain Running
+    when 3 tick;
+    emit Done
+  ]
+  ||
+  [
+    pause;
+    pause;
+    pause;
+    emit Expected
+  ]
+end module
