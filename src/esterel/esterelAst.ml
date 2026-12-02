@@ -440,3 +440,40 @@ let weak_abort_count_cases start_pos end_pos p cases =
   with_counted_cases start_pos end_pos
     (weak_abort_cases start_pos end_pos p)
     cases
+
+let loop_each_count start_pos end_pos p n s =
+  let abort_body =
+    sequence start_pos end_pos [ p; halt start_pos end_pos ]
+  in
+  let body =
+    abort_count_cases start_pos end_pos abort_body [
+      {
+        immediate = false;
+        count = n;
+        guard = s;
+        action = None;
+      }
+    ]
+  in
+  loop start_pos end_pos body
+
+let every_count start_pos end_pos n s p =
+  sequence start_pos end_pos [
+    await_count start_pos end_pos n s;
+    loop_each_count start_pos end_pos p n s
+  ]
+
+let repeat_gen start_pos end_pos positive n p =
+  let n = max (if positive then 1 else 0) n in
+  if n = 0 then
+    statement start_pos end_pos Nothing
+  else
+    sequence start_pos end_pos (
+      List.init n (fun _ -> p)
+    )
+
+let repeat start_pos end_pos n p =
+  repeat_gen start_pos end_pos false n p
+
+let positive_repeat start_pos end_pos n p =
+  repeat_gen start_pos end_pos true n p

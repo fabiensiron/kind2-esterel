@@ -17,6 +17,9 @@ let keyword = function
   | "case" -> CASE
   | "end" -> END
   | "loop" -> LOOP
+  | "repeat" -> REPEAT
+  | "positive" -> POSITIVE
+  | "times" -> TIMES
   | "signal" -> SIGNAL
   | "run" -> RUN
   | "pre" -> PRE

@@ -1,0 +1,21 @@
+module Repeat:
+  output O, Expected;
+
+  ensures correct:
+    (O and Expected) or
+    (not O and not Expected);
+
+  [
+    repeat 3 times
+      pause
+    end repeat;
+    emit O
+  ]
+  ||
+  [
+    pause;
+    pause;
+    pause;
+    emit Expected
+  ]
+end module

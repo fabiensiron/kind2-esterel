@@ -1,0 +1,23 @@
+module EveryCountSignal:
+  input S;
+  output O, Expected;
+
+  ensures correct:
+    (O and Expected) or
+    (not O and not Expected);
+
+  [
+    every 3 S do
+      emit O
+    end every
+  ]
+  ||
+  [
+    loop
+      await S;
+      await S;
+      await S;
+      emit Expected
+    end loop
+  ]
+end module

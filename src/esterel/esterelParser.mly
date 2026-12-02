@@ -5,6 +5,7 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 %}
 
 %token MODULE END_MODULE INPUT OUTPUT RELATION
+%token REPEAT POSITIVE TIMES
 %token NOTHING PAUSE EMIT PRESENT THEN ELSE END AWAIT HALT SUSTAIN
 %token IMMEDIATE EACH EVERY DO WEAK TICK HASH IMPLIES SLASH
 %token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE RUN HANDLE
@@ -181,10 +182,21 @@ atomic:
     { loop $startpos $endpos body }
   | LOOP; body = statement; EACH; signal = signal_expr; option(LOOP)
     { loop_each $startpos $endpos body signal }
+  | LOOP; body = statement; EACH; n = INTEGER; signal = signal_expr; option(LOOP)
+    { loop_each_count $startpos $endpos body n signal }
   | EVERY; signal = signal_expr; DO; body=statement; END; option(EVERY)
     { every $startpos $endpos signal body }
   | EVERY; IMMEDIATE; signal = signal_expr; DO; body=statement; END; option(EVERY)
     { every_immediate $startpos $endpos signal body }
+  | EVERY; n = INTEGER; signal = signal_expr;
+    DO; body = statement; END; option(EVERY)
+    { every_count $startpos $endpos n signal body }
+  | REPEAT; n = INTEGER; TIMES;
+    body = statement; END; option(REPEAT)
+    { repeat $startpos $endpos n body }
+  | POSITIVE; REPEAT; n = INTEGER; TIMES;
+    body = statement; END; option(REPEAT)
+    { positive_repeat $startpos $endpos n body }
 
   (* Declaration statements *)
   | SIGNAL; names = separated_nonempty_list(COMMA, IDENT);
@@ -218,7 +230,7 @@ atomic:
   | WEAK; ABORT; body = statement; WHEN; n = INTEGER; signal = signal_expr
     {
       weak_abort_count_cases $startpos $endpos body
-        [{ immediate = false ; count = 1; guard = signal; action = None}]
+        [{ immediate = false ; count = n; guard = signal; action = None}]
     }
   | WEAK; ABORT; body = statement; WHEN; signal = signal_expr; DO;
     handler_body = statement; END; option(ABORT)

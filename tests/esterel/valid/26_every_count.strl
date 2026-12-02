@@ -1,0 +1,22 @@
+module EveryCount:
+  output O, Expected;
+
+  ensures correct:
+    (O and Expected) or
+    (not O and not Expected);
+
+  [
+    every 3 tick do
+      emit O
+    end every
+  ]
+  ||
+  [
+    loop
+      pause;
+      pause;
+      pause;
+      emit Expected
+    end loop
+  ]
+end module

@@ -1,0 +1,26 @@
+module LoopEachCountPreemption:
+  output Start, Unexpected, Expected;
+
+  ensures preemption: not Unexpected;
+
+  ensures correct:
+    (Start and Expected) or
+    (not Start and not Expected);
+
+  [
+    loop
+      emit Start;
+      await 5 tick;
+      emit Unexpected
+    each 3 tick
+  ]
+  ||
+  [
+    loop
+      emit Expected;
+      pause;
+      pause;
+      pause
+    end loop
+  ]
+end module

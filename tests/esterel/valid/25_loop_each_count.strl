@@ -1,0 +1,22 @@
+module LoopEachCount:
+  output O, Expected;
+
+  ensures correct:
+    (O and Expected) or
+    (not O and not Expected);
+
+  [
+    loop
+      emit O
+    each 3 tick
+  ]
+  ||
+  [
+    loop
+      emit Expected;
+      pause;
+      pause;
+      pause
+    end loop
+  ]
+end module
