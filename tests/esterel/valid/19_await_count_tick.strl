@@ -1,0 +1,19 @@
+module AwaitCountTick:
+  output O, Expected;
+
+  ensures equivalent:
+    (O and Expected) or
+    (not O and not Expected);
+
+  [
+    await 3 tick;
+    emit O
+  ]
+  ||
+  [
+    pause;
+    pause;
+    pause;
+    emit Expected
+  ]
+end module

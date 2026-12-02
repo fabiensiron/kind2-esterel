@@ -354,3 +354,21 @@ let weak_abort_cases start_pos end_pos p cases =
        trap_handle start_pos end_pos name name body action)
     handlers
     body
+
+(******************************************************************************)
+(*                           Statements with Counted Delays                   *)
+(******************************************************************************)
+
+let await_count start_pos end_pos n s =
+  match s with
+  | BTrue ->
+    sequence start_pos end_pos (
+      List.init (max 1 n)
+        (fun _ -> statement start_pos end_pos Pause)
+    )
+  | _ ->
+    sequence start_pos end_pos (
+      List.init (max 1 n)
+        (fun _ -> await start_pos end_pos s)
+    )
+

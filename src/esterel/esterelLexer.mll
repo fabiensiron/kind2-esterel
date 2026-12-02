@@ -45,9 +45,14 @@ let keyword = function
 
 let identifier = ['a'-'z' 'A'-'Z' '_'] ['a'-'z' 'A'-'Z' '0'-'9' '_']*
 let space = [' ' '\t' '\r']+
+let integer = [ '0'-'9' ]+
 
 rule raw_token = parse
   | space { raw_token lexbuf }
+  | integer as n {
+      try INTEGER (int_of_string n) with
+      | _ -> raise (Lexer_error (Lexing.lexeme_start_p lexbuf, "Integer literal error"))
+    }
   | '\n' { Lexing.new_line lexbuf; raw_token lexbuf }
   | "--" [^ '\n']* { raw_token lexbuf }
   | "/*" { comment lexbuf; raw_token lexbuf }

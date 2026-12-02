@@ -11,6 +11,7 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 %token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL LBRACKET RBRACKET
 %token ENSURES NOT AND OR PRE
 %token <string> IDENT
+%token <int> INTEGER
 %token EOF
 
 %start <EsterelAst.program> program
@@ -145,6 +146,8 @@ atomic:
     { await $startpos $endpos signal }
   | AWAIT; IMMEDIATE; signal = signal_expr
     { await_immediate $startpos $endpos signal }
+  | AWAIT; n = INTEGER; signal = signal_expr
+    { await_count $startpos $endpos n signal }
   | AWAIT; signal = signal_expr; DO; body = statement; END; option(AWAIT)
     { await_do $startpos $endpos signal body }
   | AWAIT; IMMEDIATE; signal = signal_expr; DO; body = statement; END; option(AWAIT)

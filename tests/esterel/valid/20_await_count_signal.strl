@@ -1,0 +1,26 @@
+module AwaitCountSignal:
+  output O, Expected;
+
+  ensures equivalent:
+    (O and Expected) or
+    (not O and not Expected);
+
+  signal S in
+    [
+      emit S;
+      pause;
+      emit S;
+      pause;
+      pause;
+      emit S;
+      pause;
+      emit S;
+      emit Expected
+    ]
+    ||
+    [
+      await 3 S;
+      emit O
+    ]
+  end signal
+end module
