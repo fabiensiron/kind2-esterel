@@ -1,0 +1,13 @@
+module WeakAbortSimultaneous:
+  output Body, Handler;
+
+  ensures body_implies_handler: not Body or Handler;
+  ensures handler_implies_body: not Handler or Body;
+
+  weak abort
+    pause;
+    emit Body
+  when tick do
+    emit Handler
+  end abort
+end module

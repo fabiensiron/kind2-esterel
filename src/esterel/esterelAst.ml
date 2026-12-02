@@ -79,12 +79,23 @@ type await_case = {
   action : statement option;
 }
 
+let fresh_trap =
+  let counter = ref 0 in
+  fun () ->
+    let n = !counter in
+    incr counter;
+    Printf.sprintf "$trap_%d" n
+
 let span start_pos end_pos = { start_pos; end_pos }
 
 exception Unsupported_feature of string * span
 
 let unsupported_feature name start_pos end_pos =
   raise (Unsupported_feature (name, span start_pos end_pos))
+
+(******************************************************************************)
+(*                               Basic Constructors                           *)
+(******************************************************************************)
 
 let statement start_pos end_pos desc =
   { desc; span = span start_pos end_pos }
@@ -135,6 +146,10 @@ let await_immediate_do start_pos end_pos s p =
     p
   ]
 
+(******************************************************************************)
+(*                               Temporal Loops                               *)
+(******************************************************************************)
+
 let loop_each start_pos end_pos p s =
   let abort_body =
     sequence start_pos end_pos
@@ -148,6 +163,10 @@ let every start_pos end_pos s p =
     await start_pos end_pos s ;
     loop_each start_pos end_pos p s
   ]
+
+(******************************************************************************)
+(*                             Immediate Control                              *)
+(******************************************************************************)
 
 let every_immediate start_pos end_pos s p =
   sequence start_pos end_pos [
@@ -169,6 +188,51 @@ let suspend_immediate start_pos end_pos p s =
   in
   let body = sequence start_pos end_pos [guard; p] in
   statement start_pos end_pos (Suspend (body, s))
+
+(******************************************************************************)
+(*                             Weak Control                                   *)
+(******************************************************************************)
+
+let weak_abort_gen start_pos end_pos immediate p s =
+  let name = fresh_trap () in
+  let exit = statement start_pos end_pos (Exit name) in
+  let wait =
+    if immediate then
+      await_immediate start_pos end_pos s
+    else
+      await start_pos end_pos s
+  in
+  let body =
+    parallel start_pos end_pos [
+      sequence start_pos end_pos [p; exit];
+      sequence start_pos end_pos [wait; exit]
+    ]
+  in
+  statement start_pos end_pos (Trap (name, body))
+
+let weak_abort start_pos end_pos p s =
+  weak_abort_gen start_pos end_pos false p s
+
+let weak_abort_immediate start_pos end_pos p s =
+  weak_abort_gen start_pos end_pos true p s
+
+(******************************************************************************)
+(*                                Handlers and Cases                          *)
+(******************************************************************************)
+
+let trap_handle start_pos end_pos name name2 p q =
+  if name <> name2 then
+    failwith "In trap statements with handler, signals have to match";
+  let normal = fresh_trap () in
+  let body =
+    sequence start_pos end_pos [
+      p;
+      statement start_pos end_pos (Exit normal)
+    ]
+  in
+  let inner = statement start_pos end_pos (Trap (name, body)) in
+  let outer = sequence start_pos end_pos [inner; q] in
+  statement start_pos end_pos (Trap (normal, outer))
 
 let choose start_pos end_pos cases default =
   let default =
@@ -217,3 +281,76 @@ let await_cases start_pos end_pos cases =
           initial_statement, (* compiled immediate cases *)
           delayed_statement  (* compiled delayed and immediate cases *)
         ))
+
+let abort_cases start_pos end_pos p cases =
+  let normal = fresh_trap () in
+  let all_guards = disjunction (List.map (fun c -> c.guard) cases) in
+  let select cases =
+    choose start_pos end_pos
+      (List.map (fun c -> c.guard, c.action) cases)
+      None
+  in
+  let abort_body =
+    sequence start_pos end_pos [
+      p;
+      statement start_pos end_pos (Exit normal)
+    ]
+  in
+  let delayed_statement =
+    sequence start_pos end_pos [
+      statement start_pos end_pos
+        (Abort (abort_body, all_guards));
+      select cases
+    ]
+  in
+  let initial_cases = List.filter (fun c -> c.immediate) cases in
+  let body =
+    match initial_cases with
+    | [] -> delayed_statement
+    | _ ->
+      let initial_guard =
+        disjunction
+          (List.map (fun c -> c.guard) initial_cases)
+      in
+      statement start_pos end_pos
+        (Present (
+          initial_guard,
+          select initial_cases,
+          delayed_statement
+        ))
+  in
+
+  statement start_pos end_pos (Trap (normal, body))
+
+let weak_abort_cases start_pos end_pos p cases =
+  let normal = fresh_trap () in
+  let exit name = statement start_pos end_pos (Exit name) in
+  let cases, handlers =
+    List.split (
+      List.map
+        (fun c ->
+           match c.action with
+           | None ->
+             { c with action = Some (exit normal) },
+             None
+
+           | Some action ->
+             let name = fresh_trap () in
+             { c with action = Some (exit name) },
+             Some (name, action))
+        cases
+    )
+  in
+  let handlers = List.filter_map Fun.id handlers in
+  let body =
+    parallel start_pos end_pos [
+      sequence start_pos end_pos [p; exit normal];
+      await_cases start_pos end_pos cases
+    ]
+  in
+  let body = statement start_pos end_pos (Trap (normal, body)) in
+  List.fold_right
+    (fun (name, action) body ->
+       trap_handle start_pos end_pos name name body action)
+    handlers
+    body

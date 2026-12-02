@@ -1,0 +1,13 @@
+module WeakAbortHandler:
+  input Stop;
+  output Running, Handler;
+
+  ensures weak_semantics: not Handler or Running;
+  ensures handler_condition: not Handler or Stop;
+
+  weak abort
+    sustain Running
+  when Stop do
+    emit Handler
+  end abort
+end module

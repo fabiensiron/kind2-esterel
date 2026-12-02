@@ -1,0 +1,26 @@
+module AbortCases:
+  input A, B, C;
+  output First, Second, Third;
+
+  ensures exclusive:
+    not (First and Second) and
+    not (First and Third) and
+    not (Second and Third);
+
+  ensures first_condition:
+    not First or A;
+
+  ensures second_condition:
+    not Second or (B and not A);
+
+  ensures third_condition:
+    not Third or (C and not A and not B);
+
+  abort
+    halt
+  when
+    case A do emit First
+    case B do emit Second
+    case C do emit Third
+  end abort
+end module

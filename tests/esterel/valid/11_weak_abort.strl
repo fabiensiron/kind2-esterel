@@ -1,0 +1,15 @@
+module WeakAbort:
+  input Stop;
+  output Strong, Weak;
+
+  ensures inclusion: not Strong or Weak;
+  ensures difference: not (Stop and Strong and not Weak);
+
+  [
+    abort sustain Strong when Stop
+  ]
+  ||
+  [
+    weak abort sustain Weak when Stop
+  ]
+end module

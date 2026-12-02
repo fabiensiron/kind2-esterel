@@ -1,0 +1,23 @@
+module TrapHandler:
+  input Error;
+  output Handled, Done;
+
+  ensures handler_condition:
+    (Error and Handled) or
+    (not Error and not Handled);
+
+  ensures termination: Done;
+
+  loop
+    trap T in
+      present Error then
+        exit T
+      end present
+    handle T do
+      emit Handled
+    end trap;
+
+    emit Done;
+    pause
+  end loop
+end module

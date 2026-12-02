@@ -1,0 +1,16 @@
+module WeakAbortImmediate:
+  output Body, Done;
+
+  ensures body_executed: Body;
+  ensures terminated: Done;
+
+  loop
+    weak abort
+      emit Body;
+      halt
+    when immediate tick;
+
+    emit Done;
+    pause
+  end loop
+end module

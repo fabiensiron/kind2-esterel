@@ -1,0 +1,12 @@
+module AbortSimultaneous:
+  output Body, Handler;
+
+  ensures body_preempted: not Body;
+
+  abort
+    pause;
+    emit Body
+  when tick do
+    emit Handler
+  end abort
+end module

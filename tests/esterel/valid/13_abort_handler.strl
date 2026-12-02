@@ -1,0 +1,13 @@
+module AbortHandler:
+  input Stop;
+  output Running, Handler;
+
+  ensures exclusion: not (Running and Handler);
+  ensures handler_condition: not Handler or Stop;
+
+  abort
+    sustain Running
+  when Stop do
+    emit Handler
+  end abort
+end module

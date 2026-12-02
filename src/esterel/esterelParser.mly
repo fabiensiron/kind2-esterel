@@ -7,7 +7,7 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 %token MODULE END_MODULE INPUT OUTPUT RELATION
 %token NOTHING PAUSE EMIT PRESENT THEN ELSE END AWAIT HALT SUSTAIN
 %token IMMEDIATE EACH EVERY DO WEAK TICK HASH IMPLIES SLASH
-%token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE RUN
+%token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE RUN HANDLE
 %token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL LBRACKET RBRACKET
 %token ENSURES NOT AND OR PRE
 %token <string> IDENT
@@ -102,6 +102,12 @@ await_case:
   | CASE; IMMEDIATE; signal = signal_expr; action = option(case_action)
     { { immediate = true; guard = signal; action} }
 
+abort_case:
+  | CASE; signal = signal_expr; action = option(case_action)
+    { { immediate = false; guard = signal; action} }
+  | CASE; IMMEDIATE; signal = signal_expr; action = option(case_action)
+    { { immediate = true; guard = signal; action} }
+
 signal_renaming:
   | actual = IDENT; SLASH; formal = IDENT { (formal, actual) }
 
@@ -179,6 +185,9 @@ atomic:
   (* Traps statements *)
   | TRAP; name = IDENT; IN; body = statement; END; option(TRAP)
     { mk $startpos $endpos (Trap (name, body)) }
+  | TRAP; name = IDENT; IN; body = statement;
+    HANDLE; name2 = IDENT; DO; handler_body = statement; END; option(TRAP)
+    { trap_handle $startpos $endpos name name2 body handler_body }
   | EXIT; name = IDENT
     { mk $startpos $endpos (Exit name) }
 
@@ -193,14 +202,44 @@ atomic:
     { suspend_immediate $startpos $endpos body signal }
 
   (* Abortion statements *)
-  | WEAK; ABORT; body = statement; WHEN; signal_expr
-    { unsupported_feature "weak abort" $startpos $endpos }
-  | WEAK; ABORT; body = statement; WHEN; IMMEDIATE; signal_expr
-    { unsupported_feature "weak immediate abort" $startpos $endpos }
+  | WEAK; ABORT; body = statement; WHEN; signal = signal_expr
+    { weak_abort $startpos $endpos body signal }
+  | WEAK; ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr
+    { weak_abort_immediate $startpos $endpos body signal }
+  | WEAK; ABORT; body = statement; WHEN; signal = signal_expr; DO;
+    handler_body = statement; END; option(ABORT)
+    {
+      weak_abort_cases $startpos $endpos body
+        [{ immediate = false ; guard = signal ; action = Some handler_body }]
+    }
+  | WEAK; ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr; DO;
+    handler_body = statement; END; option(ABORT)
+    {
+      weak_abort_cases $startpos $endpos body
+        [{ immediate = true ; guard = signal ; action = Some handler_body }]
+    }
+  | WEAK; ABORT; body = statement; WHEN; cases = nonempty_list(abort_case);
+    END; option(ABORT);
+    { weak_abort_cases $startpos $endpos body cases }
   | ABORT; body = statement; WHEN; signal = signal_expr
     { mk $startpos $endpos (Abort (body, signal)) }
   | ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr
     { abort_immediate $startpos $endpos body signal }
+  | ABORT; body = statement; WHEN; signal = signal_expr; DO;
+    handler_body = statement; END; option(ABORT)
+    {
+      abort_cases $startpos $endpos body
+        [{ immediate = false ; guard = signal ; action = Some handler_body }]
+    }
+  | ABORT; body = statement; WHEN; IMMEDIATE; signal = signal_expr; DO;
+    handler_body = statement; END; option(ABORT)
+    {
+      abort_cases $startpos $endpos body
+        [{ immediate = true ; guard = signal ; action = Some handler_body }]
+    }
+  | ABORT; body = statement; WHEN; cases = nonempty_list(abort_case);
+    END; option(ABORT);
+    { abort_cases $startpos $endpos body cases }
 
   (* Module run *)
   | RUN; name = IDENT; renamings = loption(renamings)

@@ -21,6 +21,7 @@ let keyword = function
   | "run" -> RUN
   | "pre" -> PRE
   | "in" -> IN
+  | "handle" -> HANDLE
   | "trap" -> TRAP
   | "exit" -> EXIT
   | "suspend" -> SUSPEND
