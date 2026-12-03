@@ -5,6 +5,7 @@ module Ast = EsterelAst
 module T = Term
 module V = Var
 module SV = StateVar
+module IG = EsterelInvGen
 
 exception Not_implemented of string
 
@@ -36,6 +37,7 @@ type context = {
   mutable equations : equation list ;
   mutable registers : register list ;
   mutable wires : SV.t list ;
+  mutable invariants : IG.t ;
 }
 
 type signal = {
@@ -110,6 +112,13 @@ let result ~code ~value ?(size=2) env =
 let completion_at result code =
   if code >= 0 && code < Array.length result.k then result.k.(code)
   else T.t_false
+
+let add_mutex ctx p q =
+  ctx.invariants <- IG.add_mutex ctx.invariants p q
+
+let add_completion ctx ctrl result =
+  let guard = T.mk_not (T.mk_and [ctrl.go; result.sel]) in
+  ctx.invariants <- IG.add_completion ~guard ctx.invariants result.k
 
 (* ************************************************************************** *)
 (*                            Synchronizer                                    *)
@@ -298,33 +307,36 @@ let compile_property ctx env (p: Ast.property_decl) =
 (* ************************************************************************** *)
 
 let rec compile (ctx: context) (env: env) (ctrl: control) (p : Ast.statement) : result =
-  match p.desc with
-  | Ast.Nothing ->
-    result ~code:0 ~value:ctrl.go env
-  | Ast.Emit name ->
-    emit ~name ~condition:ctrl.go env;
-    result ~code:0 ~value:ctrl.go env
-  | Ast.Exit t ->
-    let k = find_trap t env.traps in
-    result ~code:k ~value:ctrl.go env
-  | Ast.Pause ->
-    compile_pause ctx env ctrl p
-  | Ast.Sequence ps  ->
-    compile_sequence ctx env ctrl ps
-  | Ast.Present (cond, p1, p2) ->
-    compile_present ctx env ctrl (cond, p1, p2)
-  | Ast.Loop p ->
-    compile_loop ctx env ctrl p
-  | Ast.Suspend (p, s) ->
-    compile_suspend ctx env ctrl (p, s)
-  | Ast.Abort (p, s) ->
-    compile_abort ctx env ctrl (p, s)
-  | Ast.Signal (sigs, p) ->
-    compile_signal ctx env ctrl (sigs, p)
-  | Ast.Parallel ps ->
-    compile_parallel ctx env ctrl ps
-  | Ast.Trap (t, p) -> compile_trap ctx env ctrl (t, p)
-  | Ast.Run instance -> compile_run ctx env ctrl instance
+  let res =
+    match p.desc with
+    | Ast.Nothing ->
+      result ~code:0 ~value:ctrl.go env
+    | Ast.Emit name ->
+      emit ~name ~condition:ctrl.go env;
+      result ~code:0 ~value:ctrl.go env
+    | Ast.Exit t ->
+      let k = find_trap t env.traps in
+      result ~code:k ~value:ctrl.go env
+    | Ast.Pause ->
+      compile_pause ctx env ctrl p
+    | Ast.Sequence ps  ->
+      compile_sequence ctx env ctrl ps
+    | Ast.Present (cond, p1, p2) ->
+      compile_present ctx env ctrl (cond, p1, p2)
+    | Ast.Loop p ->
+      compile_loop ctx env ctrl p
+    | Ast.Suspend (p, s) ->
+      compile_suspend ctx env ctrl (p, s)
+    | Ast.Abort (p, s) ->
+      compile_abort ctx env ctrl (p, s)
+    | Ast.Signal (sigs, p) ->
+      compile_signal ctx env ctrl (sigs, p)
+    | Ast.Parallel ps ->
+      compile_parallel ctx env ctrl ps
+    | Ast.Trap (t, p) -> compile_trap ctx env ctrl (t, p)
+    | Ast.Run instance -> compile_run ctx env ctrl instance
+  in
+  add_completion ctx ctrl res; res
 
 and compile_pause (ctx: context) (env: env) (ctrl: control) p : result =
   let name = fresh_name ctx "r" in
@@ -463,6 +475,7 @@ and compile_sequence (ctx: context) (env: env) (ctrl: control) ps : result =
            else T.mk_or [ completion_at left i ; completion_at right i ])
     in
     let sel = T.mk_or [ left.sel ; right.sel ] in
+    add_mutex ctx left.sel right.sel;
     { sel ; k }
 
 and compile_present (ctx: context) (env: env) (ctrl: control) (s, p1, p2) : result =
@@ -484,6 +497,7 @@ and compile_present (ctx: context) (env: env) (ctrl: control) (s, p1, p2) : resu
       k_size
       (fun i -> T.mk_or [ completion_at res_then i ; completion_at res_else i ])
   in
+  add_mutex ctx res_then.sel res_else.sel;
   { sel ; k }
 
 and compile_parallel (ctx: context) (env: env) (ctrl: control) ps : result =
@@ -614,6 +628,7 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
     equations = [];
     registers = [];
     wires = [];
+    invariants = IG.empty;
   } in
   let signals =
     List.map
@@ -639,7 +654,8 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
   }
   in
 
-  let _result = compile ctxt env ctrl m.body in
+  let result = compile ctxt env ctrl m.body in
+  ctxt.invariants <- IG.add_completion ctxt.invariants result.k;
 
   let state_vars =
     init_flag ::
@@ -676,6 +692,7 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
 
   let init_uf = mk_predicate init_args in
   let trans_uf = mk_predicate trans_args in
+  let invariant_properties = IG.properties ctxt.invariants in
 
   let sys, _ =
     TransSys.mk_trans_sys
@@ -694,8 +711,8 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
       trans_uf
       trans_args
       trans
-      []           (* subsystem *)
-      properties   (* properties *)
+      []                                  (* subsystem *)
+      (properties @ invariant_properties) (* properties *)
       (None, [])
       (Invs.empty ())
       true (* visible*)
