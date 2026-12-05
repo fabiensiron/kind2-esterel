@@ -1,0 +1,25 @@
+module ValuedIf:
+  input I : integer;
+  output Positive, NonPositive;
+
+  ensures exclusive:
+    not (Positive and NonPositive);
+
+  ensures exhaustive:
+    not I or Positive or NonPositive;
+
+  ensures absent:
+    I or not (Positive or NonPositive);
+
+  loop
+    present I then
+      if ?I > 0 then
+        emit Positive
+      else
+        emit NonPositive
+      end if
+    end present;
+
+    pause
+  end loop
+end module

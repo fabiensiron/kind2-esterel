@@ -1,0 +1,15 @@
+module ValuedResume:
+  input I : boolean;
+  output O;
+
+  ensures correct: not O or pre(I);
+
+  present I then
+    if ?I then
+      pause;
+      emit O
+    end if
+  end present;
+
+  halt
+end module

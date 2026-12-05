@@ -1,0 +1,23 @@
+module Increment:
+  input I : integer;
+  output O : integer;
+
+  emit O(?I + 1)
+end module
+
+module Main:
+  output X : integer;
+  output Y : integer;
+
+  ensures correct: [?Y = 42];
+
+  loop
+    [
+      emit X(41)
+      ||
+      run Increment [signal X/I, Y/O]
+    ];
+
+    pause
+  end loop
+end module

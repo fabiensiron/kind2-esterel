@@ -26,7 +26,7 @@ type equation = {
 
 type register = {
   state : SV.t ;
-  init  : bool ;
+  init  : T.t ;
   next  : T.t ;
 }
 
@@ -40,10 +40,21 @@ type context = {
   mutable invariants : IG.t ;
 }
 
+type signal_value = {
+  ty : Ast.data_type ;
+  term : T.t ;
+}
+
+type emission = {
+  condition : T.t ;
+  payload : T.t option ;
+}
+
 type signal = {
   presence : T.t ;
+  value : signal_value option ;
   is_input : bool ;
-  mutable emissions : T.t list ;
+  emissions : emission list ref ;
 }
 
 type env = {
@@ -64,6 +75,34 @@ type result = {
 }
 
 (* ************************************************************************** *)
+(*                              Typing                                        *)
+(* ************************************************************************** *)
+
+let compile_type = function
+  | Ast.TInt -> Type.t_int
+  | Ast.TBool -> Type.t_bool
+
+let string_of_data_type = function
+  | Ast.TInt -> "integer"
+  | Ast.TBool -> "boolean"
+
+let expect_type expected actual =
+  if expected <> actual then
+    unsupported (
+      Printf.sprintf "Expected type %s, got %s"
+        (string_of_data_type expected)
+        (string_of_data_type actual)
+    )
+
+let signal_kind (s : signal) =
+  match s.value with
+  | None -> Ast.Pure
+  | Some v -> Ast.Valued v.ty
+
+let emission_conditions (s : signal) =
+  List.map (fun e -> e.condition) !(s.emissions)
+
+(* ************************************************************************** *)
 (*                                 Helpers                                    *)
 (* ************************************************************************** *)
 
@@ -76,8 +115,8 @@ let fresh_name ctx prefix =
   ctx.counter <- n + 1;
   Printf.sprintf "%s_%d" prefix n
 
-let fresh_wire ctx prefix =
-  let state = SV.mk_state_var (fresh_name ctx prefix) ctx.scope Type.t_bool in
+let fresh_wire ?(ty=Type.t_bool) ctx prefix =
+  let state = SV.mk_state_var (fresh_name ctx prefix) ctx.scope ty in
   ctx.wires <- state :: ctx.wires;
   state
 
@@ -91,17 +130,24 @@ let find_module modules name =
   | Some m -> m
   | None -> unsupported ("Unknown module: " ^ name)
 
-let add_register ?(init=false) ctx ~state ~next =
+let add_register ctx ~init ~state ~next =
   ctx.registers <- { init ; state ; next } :: ctx.registers
 
 let add_equation ctx lhs rhs =
   ctx.equations <- { lhs ; rhs } :: ctx.equations
 
-let emit ~name ~condition env =
+let emit ~name ~condition ?payload env =
   let s = find_signal env name in
   if s.is_input then
     unsupported ("Cannot emit an input signal: " ^ name);
-  s.emissions <- condition :: s.emissions
+  let payload =
+    match s.value, payload with
+    | None, None -> None
+    | Some expected, Some (ty, value) -> expect_type expected.ty ty; Some value
+    | None, Some _ -> unsupported ("Cannot emit a value on pure signal: " ^ name)
+    | Some _, None -> unsupported ("missing value for valued signal: " ^ name)
+  in
+  s.emissions := { condition ; payload } :: !(s.emissions)
 
 let result ~code ~value ?(size=2) env =
   let size = if code >= size then code + 1 else size in
@@ -152,14 +198,28 @@ let parallel_max ~go left right =
 (*                            Modularity                                      *)
 (* ************************************************************************** *)
 
-let interface_names (m : Ast.module_decl) =
-  let names = List.concat_map (fun (p : Ast.port_decl) -> p.names) m.ports in
+let interface_signals (m : Ast.module_decl) =
+  let ports =
+    List.concat_map
+      (fun (p : Ast.port_decl) ->
+      List.map (fun s -> p.kind, s) p.signals)
+      m.ports
+  in
+  let names =
+    List.map (fun (_, (s : Ast.signal_decl)) -> s.name)
+      ports
+  in
   if List.length names <> List.length (List.sort_uniq String.compare names) then
     unsupported ("Duplicate interface signal in module: " ^ m.name);
-  names
+  ports
 
 let bind_signals env (m : Ast.module_decl) renamings =
-  let names = interface_names m in
+  let ports = interface_signals m in
+  let names =
+    List.map
+      (fun (_, (s : Ast.signal_decl)) -> s.name)
+      ports
+  in
   let bindings =
     List.fold_left
       (fun bindings (formal, actual) ->
@@ -172,14 +232,29 @@ let bind_signals env (m : Ast.module_decl) renamings =
       [] renamings
   in
   List.map
-    (fun formal ->
-       let actual =
-         match List.assoc_opt formal bindings with
+    (fun (kind, (formal : Ast.signal_decl)) ->
+       let actual_name =
+         match List.assoc_opt formal.name bindings with
          | Some actual -> actual
-         | None -> formal
+         | None -> formal.name
        in
-    formal, find_signal env actual)
-    names
+       let actual = find_signal env actual_name in
+       if formal.kind <> signal_kind actual then
+         unsupported (
+           Printf.sprintf
+             "Incompatible signal types: %s.%s and %s"
+             m.name formal.name actual_name
+         );
+       if kind = Ast.Output && actual.is_input then
+         unsupported (
+           "Cannot bind output to input signal: " ^ actual_name
+         );
+       let bound_signal = {
+         actual with is_input = actual.is_input || kind = Ast.Input
+       }
+       in
+       formal.name, bound_signal)
+    ports
 
 (* ************************************************************************** *)
 (*                           Static Checks                                    *)
@@ -211,13 +286,13 @@ let find_trap name tmap =
 
 let rec compute_kset (tmap : int TMap.t) stmt : KSet.t =
   match stmt.Ast.desc with
-  | Nothing | Emit _ -> KSet.singleton 0
+  | Nothing | Emit _ | EmitValue _ -> KSet.singleton 0
   | Exit t ->
     KSet.singleton @@ find_trap t tmap
   | Pause -> KSet.singleton 1
   | Loop p ->
     KSet.remove 0 @@ compute_kset tmap p
-  | Present (_, p, q) ->
+  | Present (_, p, q) | If (_, p, q) ->
     KSet.union (compute_kset tmap p) (compute_kset tmap q)
   | Sequence ps ->
     List.fold_left (fun acc p ->
@@ -237,8 +312,8 @@ let rec compute_kset (tmap : int TMap.t) stmt : KSet.t =
 
 let rec has_instantaneous_loop (tmap : int TMap.t) p =
   match p.Ast.desc with
-  | Nothing | Emit _ | Exit _ | Pause -> false
-  | Present (_, p, q) ->
+  | Nothing | Emit _ | EmitValue _ | Exit _ | Pause -> false
+  | Present (_, p, q) | If (_, p, q) ->
     (has_instantaneous_loop tmap p) || (has_instantaneous_loop tmap q)
   | Sequence ps | Parallel ps ->
     List.exists (fun p -> has_instantaneous_loop tmap p) ps
@@ -251,6 +326,64 @@ let rec has_instantaneous_loop (tmap : int TMap.t) p =
     if has_instantaneous_loop tmap p then true
     else KSet.mem 0 @@ compute_kset tmap p
   | Run _ -> (* TODO *) false
+
+(* ************************************************************************** *)
+(*                         Compilation of Data Expressions                    *)
+(* ************************************************************************** *)
+
+let rec compile_data_value env name =
+  let s = find_signal env name in
+  match s.value with
+  | Some v -> v.ty, v.term
+  | None -> unsupported ("Not a valued signal: " ^ name)
+
+and compile_data_unop env op e =
+  let ty, term = compile_data env e in
+  match op with
+  | Ast.Neg -> expect_type TInt ty; Ast.TInt, T.mk_minus [term]
+  | Ast.Not -> expect_type TBool ty; Ast.TBool, T.mk_not term
+
+and compile_data_binop env op lhs rhs =
+    let lhs_ty, lhs = compile_data env lhs in
+    let rhs_ty, rhs = compile_data env rhs in
+    let integer_op f =
+      expect_type Ast.TInt lhs_ty; expect_type Ast.TInt rhs_ty;
+      Ast.TInt, f [ lhs ; rhs ]
+    in
+    let comparison f =
+      expect_type Ast.TInt lhs_ty ; expect_type Ast.TInt rhs_ty ;
+      Ast.TBool, f [ lhs ; rhs ]
+    in
+    let boolean_op f =
+      expect_type Ast.TBool lhs_ty ; expect_type Ast.TBool rhs_ty ;
+      Ast.TBool, f [ lhs ; rhs ]
+    in
+    match op with
+    | Ast.Add -> integer_op T.mk_plus
+    | Ast.Sub -> integer_op T.mk_minus
+    | Ast.Lt -> comparison T.mk_lt
+    | Ast.Le -> comparison T.mk_leq
+    | Ast.Gt -> comparison T.mk_gt
+    | Ast.Ge -> comparison T.mk_geq
+    | Ast.And -> boolean_op T.mk_and
+    | Ast.Or -> boolean_op T.mk_or
+    | Ast.Eq ->
+      expect_type lhs_ty rhs_ty ; Ast.TBool, T.mk_eq [ lhs ; rhs ]
+    | Ast.Neq ->
+      expect_type lhs_ty rhs_ty ; Ast.TBool, T.mk_not @@ T.mk_eq [ lhs ; rhs ]
+
+and compile_data env expr =
+  match expr with
+  | Ast.EInt n -> Ast.TInt, T.mk_num_of_int n
+  | Ast.EBool b -> Ast.TBool, (if b then T.t_true else T.t_false)
+  | Ast.EValue name -> compile_data_value env name
+  | Ast.EUnary (op, e) -> compile_data_unop env op e
+  | Ast.EBinary (op, lhs, rhs) -> compile_data_binop env op lhs rhs
+
+let compile_data_bool env expr =
+  let ty, term = compile_data env expr in
+  expect_type Ast.TBool ty;
+  term
 
 (* ************************************************************************** *)
 (*                         Compilation of Properties                          *)
@@ -280,7 +413,7 @@ let rec compile_pre ctx env name =
   (* TODO: not correct in suspension, or schizophrenia scenarios *)
   let signal = find_signal env name in
   let state = SV.mk_state_var (fresh_name ctx "pre") ctx.scope Type.t_bool in
-  add_register ctx ~state ~next:signal.presence;
+  add_register ctx ~init:T.t_false ~state ~next:signal.presence;
   current state
 
 and compile_bool ctx env = function
@@ -290,6 +423,7 @@ and compile_bool ctx env = function
   | Ast.BNot p -> T.mk_not (compile_bool ctx env p)
   | Ast.BAnd (p, q) -> T.mk_and [ compile_bool ctx env p; compile_bool ctx env q ]
   | Ast.BOr (p, q) -> T.mk_or [ compile_bool ctx env p; compile_bool ctx env q ]
+  | Ast.BData expr -> compile_data_bool env expr
   | Ast.BPre _ -> failwith "Pre operators is only supported on signals"
 
 let compile_property ctx env (p: Ast.property_decl) =
@@ -314,6 +448,10 @@ let rec compile (ctx: context) (env: env) (ctrl: control) (p : Ast.statement) : 
     | Ast.Emit name ->
       emit ~name ~condition:ctrl.go env;
       result ~code:0 ~value:ctrl.go env
+    | Ast.EmitValue (name, expr) ->
+      let payload = compile_data env expr in
+      emit ~name ~condition:ctrl.go ~payload env;
+      result ~code:0 ~value:ctrl.go env
     | Ast.Exit t ->
       let k = find_trap t env.traps in
       result ~code:k ~value:ctrl.go env
@@ -323,6 +461,8 @@ let rec compile (ctx: context) (env: env) (ctrl: control) (p : Ast.statement) : 
       compile_sequence ctx env ctrl ps
     | Ast.Present (cond, p1, p2) ->
       compile_present ctx env ctrl (cond, p1, p2)
+    | Ast.If (cond, p1, p2) ->
+      compile_if ctx env ctrl (cond, p1, p2)
     | Ast.Loop p ->
       compile_loop ctx env ctrl p
     | Ast.Suspend (p, s) ->
@@ -351,7 +491,7 @@ and compile_pause (ctx: context) (env: env) (ctrl: control) p : result =
       ]
     ]
   in
-  add_register ctx ~state ~next;
+  add_register ctx ~init:T.t_false ~state ~next;
   let r = result env ~code:1 ~value:ctrl.go in
   r.k.(0) <- T.mk_and [ ctrl.res ; sel ];
   { r with sel }
@@ -419,11 +559,14 @@ and compile_signal (ctx: context) (env: env) (ctrl: control) (names, p) : result
     List.map
       (fun name ->
          let state = fresh_wire ctx "sig" in
-         name, (state, {
-             presence = current state;
-             is_input = false;
-             emissions = []
-           })
+         name,
+         (state,
+          {
+            presence = current state;
+            value = None ;
+            is_input = false;
+            emissions = ref []
+          })
       )
       names
   in
@@ -436,7 +579,7 @@ and compile_signal (ctx: context) (env: env) (ctrl: control) (names, p) : result
   let res = compile ctx local_env ctrl p in
   List.iter
     (fun (_, (state, signal)) ->
-       add_equation ctx state (T.mk_or signal.emissions))
+       add_equation ctx state (T.mk_or @@ emission_conditions signal))
     local_signals;
   res
 
@@ -500,6 +643,28 @@ and compile_present (ctx: context) (env: env) (ctrl: control) (s, p1, p2) : resu
   add_mutex ctx res_then.sel res_else.sel;
   { sel ; k }
 
+and compile_if (ctx: context) (env: env) (ctrl: control) (s, p1, p2) : result =
+  let cond = compile_data_bool env s in
+  let res_then =
+    compile ctx env
+      { ctrl with go = T.mk_and [ ctrl.go ; cond ] }
+      p1
+  in
+  let res_else =
+    compile ctx env
+      { ctrl with go = T.mk_and [ ctrl.go ; T.mk_not cond ] }
+      p2
+  in
+  let sel = T.mk_or [ res_then.sel ; res_else.sel ] in
+  let k_size = Stdlib.max (Array.length res_then.k) (Array.length res_else.k) in
+  let k =
+    Array.init
+      k_size
+      (fun i -> T.mk_or [ completion_at res_then i ; completion_at res_else i ])
+  in
+  add_mutex ctx res_then.sel res_else.sel;
+  { sel ; k }
+
 and compile_parallel (ctx: context) (env: env) (ctrl: control) ps : result =
   match ps with
   | [] ->
@@ -523,23 +688,48 @@ and compile_run (ctx: context) (env: env) (ctrl: control) inst : result =
 (*                             Build Transition System                        *)
 (* ************************************************************************** *)
 
+let compile_output env name =
+  let signal = find_signal env name in
+  let emissions = !(signal.emissions) in
+  let conditions = List.map (fun e -> e.condition) emissions in
+  let presence_eq = T.mk_eq [ signal.presence ; T.mk_or conditions ] in
+  match signal.value with
+  | None -> [presence_eq]
+  | Some value ->
+    (* TODO: add invariant check over valued emission uniqueness *)
+    let value_constraints =
+      List.map
+        (fun emission ->
+           match emission.payload with
+           | None -> unsupported ("Internal error: missing emission payload for " ^ name)
+           | Some payload -> T.mk_implies [
+               T.mk_and [
+                 T.t_true ;  (* TODO: at_most_one conditions *)
+                 emission.condition
+               ] ;
+               T.mk_eq [ value.term ; payload ]
+             ])
+        emissions
+    in
+    presence_eq :: value_constraints
+
 let combinatorial_equations ctx env outputs =
-  List.map
-    (fun { lhs ; rhs } ->
-      T.mk_eq [current lhs ;  rhs ])
-    ctx.equations
-  @
-  List.map
-    (fun (name, _) ->
-    let signal = find_signal env name in
-    T.mk_eq [signal.presence ; T.mk_or signal.emissions ])
+  let equations =
+    List.map
+      (fun { lhs ; rhs } ->
+         T.mk_eq [current lhs ;  rhs ])
+      ctx.equations
+  in
+  let signal_equations =
     outputs
+    |> List.map (fun (name, _) -> compile_output env name)
+  in
+  equations @ List.concat signal_equations
 
 let initial_registers ctx =
   List.map
     (fun { init ; state ; _} ->
-       if init then current state
-       else T.mk_not @@ current state)
+       T.mk_eq [ current state ; init])
     ctx.registers
 
 let update_registers ctx =
@@ -586,6 +776,27 @@ let mk_predicate args =
     (List.map V.type_of_var args)
     Type.t_bool
 
+let mk_port ~is_input ~io_scope (decl : Ast.signal_decl) =
+  let presence = SV.mk_state_var ~is_input decl.name io_scope Type.t_bool in
+  let value, vars =
+    match decl.kind with
+    | Ast.Pure -> None, [presence]
+    | Ast.Valued ty ->
+      let state = SV.mk_state_var ~is_input decl.name
+          (io_scope @ ["value"])
+          (compile_type ty)
+      in
+      Some { ty ; term = current state }, [ presence ; state ]
+  in
+  let signal = {
+    presence = current presence ;
+    value ;
+    is_input ;
+    emissions = ref []
+  }
+  in
+  decl.name, (signal, vars)
+
 (* For now, only select last module *)
 let rec select_main = function
   | [m] -> m
@@ -600,24 +811,26 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
   let scope = [m.name] in
   let io_scope = scope @ LustreIdent.user_scope in
 
-  let port_names kind =
+  let port_decls kind =
     m.ports
     |> List.filter (fun p -> p.Ast.kind = kind)
-    |> List.concat_map (fun p -> p.Ast.names)
+    |> List.concat_map (fun p -> p.Ast.signals)
   in
 
-  let input_names = port_names Input in
-  let output_names = port_names Output in
-  let all_port_names = input_names @ output_names in
+  let input_decls = port_decls Input in
+  let output_decls = port_decls Output in
+
+  let all_port_names =
+    List.map
+      (fun (d: Ast.signal_decl) -> d.name)
+      (input_decls @ output_decls)
+  in
   if List.length all_port_names <>
      List.length (List.sort_uniq String.compare all_port_names) then
     unsupported "Duplicate input/output signal declaration";
 
-  let mk_port ~is_input name =
-    name, SV.mk_state_var ~is_input name io_scope Type.t_bool
-  in
-  let inputs = List.map (mk_port ~is_input:true) input_names in
-  let outputs = List.map (mk_port ~is_input:false) output_names in
+  let inputs = List.map (mk_port ~is_input:true ~io_scope) input_decls in
+  let outputs = List.map (mk_port ~is_input:false ~io_scope) output_decls in
   let init_flag = SV.mk_init_flag scope in
   let modules = collect_modules program in
 
@@ -631,15 +844,7 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
     invariants = IG.empty;
   } in
   let signals =
-    List.map
-      (fun (name, state) ->
-         name, { presence = current state; is_input = true; emissions = []})
-      inputs
-    @
-    List.map
-      (fun (name, state) ->
-         name, { presence = current state; is_input = false; emissions = []})
-      outputs
+    List.map (fun (name,  (signal, _)) -> name, signal) (inputs @ outputs)
   in
   let env = { signals; traps = TMap.empty; } in
 
@@ -657,19 +862,19 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
   let result = compile ctxt env ctrl m.body in
   ctxt.invariants <- IG.add_completion ctxt.invariants result.k;
 
+  let relations = List.map (compile_relation env) m.relations in
+  let properties = List.map (compile_property ctxt env) m.properties in
+
   let state_vars =
     init_flag ::
-    (List.map snd inputs
-     @ List.map snd outputs
+    (List.concat_map
+       (fun (_, (_, vars)) -> vars) (inputs @ outputs)
      @ List.map (fun r -> r.state) ctxt.registers
      @ ctxt.wires)
   in
 
-  let relations = List.map (compile_relation env) m.relations in
-  let properties = List.map (compile_property ctxt env) m.properties in
-
-
-  let current_equations = (combinatorial_equations ctxt env outputs) @ relations in
+  let signal_equations = combinatorial_equations ctxt env outputs in
+  let current_equations = signal_equations @ relations in
   let next_equations = List.map (T.bump_state Numeral.one) current_equations in
 
   let init =

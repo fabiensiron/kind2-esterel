@@ -1,0 +1,16 @@
+module ValuedExclusiveEmitters:
+  input A;
+  output O : integer;
+
+  ensures is_positive: [?O > 0];
+
+  loop
+    present A then
+      emit O(10)
+    else
+      emit O(20)
+    end present;
+
+    pause
+  end loop
+end module

@@ -1,0 +1,16 @@
+module ValuedBroadcast:
+  output S : integer;
+  output O : integer;
+
+  ensures correct: [?O = 42];
+
+  loop
+    [
+      emit O(?S + 2)
+      ||
+      emit S(40)
+    ];
+
+    pause
+  end loop
+end module

@@ -12,24 +12,54 @@ type module_instance = {
   renamings : (string * string) list ;
 }
 
-type statement = {
-  desc : statement_desc;
-  span : span;
-}
+type data_type =
+  | TInt
+  | TBool
 
-and bool_expr =
+type unary_op =
+  | Neg
+  | Not
+
+type binary_op =
+  | Add
+  | Sub
+  | Eq
+  | Neq
+  | Lt
+  | Le
+  | Gt
+  | Ge
+  | And
+  | Or
+
+type data_expr =
+  | EInt of int
+  | EBool of bool
+  | EValue of string
+  | EUnary of unary_op * data_expr
+  | EBinary of binary_op * data_expr * data_expr
+
+type bool_expr =
   | BTrue
   | BPre of bool_expr
   | BSignal of string
   | BNot of bool_expr
   | BAnd of bool_expr * bool_expr
   | BOr of bool_expr * bool_expr
+  | BData of data_expr
+
+type statement = {
+  desc : statement_desc;
+  span : span;
+}
 
 and statement_desc =                              (*  Process Calculus *)
   | Nothing                                       (*  0  *)
   | Pause                                         (*  1  *)
   | Emit of string                                (*  !s *)
+  | EmitValue of string * data_expr               (*  !s(e) *)
   | Present of bool_expr * statement * statement  (*  s ? p, q *)
+  | If of data_expr * statement * statement       (*  e ? p, q *)
   | Sequence of statement list                    (*  p ; q *)
   | Parallel of statement list                    (*  p | q *)
   | Loop of statement                             (*  p*  *)
@@ -44,11 +74,20 @@ and relation_expr =
   | RImplication of string * string
   | RExclusion of string list
 
+type signal_kind =
+  | Pure
+  | Valued of data_type
+
+type signal_decl = {
+  name : string;
+  kind : signal_kind;
+}
+
 type port_kind = Input | Output
 
 type port_decl = {
   kind : port_kind;
-  names : string list;
+  signals : signal_decl list;
 }
 
 type relation_decl = {

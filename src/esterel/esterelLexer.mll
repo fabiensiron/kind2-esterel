@@ -12,6 +12,7 @@ let keyword = function
   | "pause" -> PAUSE
   | "emit" -> EMIT
   | "present" -> PRESENT
+  | "if" -> IF
   | "then" -> THEN
   | "else" -> ELSE
   | "case" -> CASE
@@ -43,6 +44,10 @@ let keyword = function
   | "not" -> NOT
   | "or" -> OR
   | "and" -> AND
+  | "true" -> TRUE
+  | "false" -> FALSE
+  | "integer" -> TY_INTEGER
+  | "boolean" -> TY_BOOLEAN
   | name -> IDENT name
 }
 
@@ -61,8 +66,17 @@ rule raw_token = parse
   | "/*" { comment lexbuf; raw_token lexbuf }
   | "||" { PARALLEL }
   | "=>" { IMPLIES }
-  | "#" { HASH }
-  | "/" { SLASH }
+  | "#"  { HASH }
+  | "/"  { SLASH }
+  | "+"  { PLUS }
+  | "-"  { MINUS }
+  | "="  { EQ }
+  | "<>" { NEQ }
+  | "<"  { LT }
+  | "<=" { LE }
+  | ">"  { GT }
+  | ">=" { GE }
+  | "?" { QUESTION }
   | ':' { COLON }
   | ';' { SEMICOLON }
   | ',' { COMMA }

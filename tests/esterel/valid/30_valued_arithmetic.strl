@@ -1,0 +1,10 @@
+module ValuedArithmetic:
+  output O : integer;
+
+  ensures correct: [?O = 42];
+
+  loop
+    emit O(10 + 35 - 3);
+    pause
+  end loop
+end module

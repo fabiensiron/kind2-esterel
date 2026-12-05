@@ -12,6 +12,12 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 %token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE RUN HANDLE
 %token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL LBRACKET RBRACKET
 %token ENSURES NOT AND OR PRE
+%token IF
+%token TY_INTEGER TY_BOOLEAN
+%token TRUE FALSE
+%token QUESTION
+%token PLUS MINUS
+%token EQ NEQ LT LE GT GE
 %token <string> IDENT
 %token <int> INTEGER
 %token EOF
@@ -60,12 +66,64 @@ property_decl:
     expr = bool_expr;
     SEMICOLON
     { { name; expr; span = span $startpos $endpos; } }
+  | ENSURES; name = IDENT; COLON;
+    LBRACKET; expr = data_expr; RBRACKET;
+    SEMICOLON
+    { { name; expr = BData expr; span = span $startpos $endpos } }
+
+data_type:
+  | TY_INTEGER { TInt }
+  | TY_BOOLEAN { TBool }
+
+data_expr:
+  | e = data_or { e }
+
+data_or:
+  | lhs = data_or; OR; rhs = data_and { EBinary (Or, lhs, rhs) }
+  | e = data_and { e }
+
+data_and:
+  | lhs = data_and; AND; rhs = data_cmp { EBinary (And, lhs, rhs) }
+  | e = data_cmp { e }
+
+data_cmp:
+  | lhs = data_add; op = comparison_op; rhs = data_add { EBinary (op, lhs, rhs) }
+  | e = data_add { e }
+
+%inline comparison_op:
+  | EQ  { Eq }
+  | NEQ { Neq }
+  | LT  { Lt }
+  | LE  { Le }
+  | GT  { Gt }
+  | GE  { Ge }
+
+data_add:
+  | lhs = data_add; PLUS; rhs = data_unary { EBinary (Add, lhs, rhs) }
+  | lhs = data_add; MINUS; rhs = data_unary { EBinary (Sub, lhs, rhs) }
+  | e = data_unary { e }
+
+data_unary:
+  | MINUS; e = data_unary { EUnary (Neg, e) }
+  | NOT; e = data_unary { EUnary (Not, e) }
+  | e = data_atom { e }
+
+data_atom:
+  | n = INTEGER { EInt n }
+  | TRUE { EBool true }
+  | FALSE { EBool false }
+  | QUESTION; name = IDENT { EValue name }
+  | LPAREN; e = data_expr; RPAREN { e }
+
+signal_decl:
+  | name = IDENT { { name ; kind = Pure } }
+  | name = IDENT; COLON; ty = data_type { { name ; kind = Valued ty } }
 
 port_decl:
-  | INPUT; names = separated_nonempty_list(COMMA, IDENT); SEMICOLON
-    { { kind = Input; names } }
-  | OUTPUT; names = separated_nonempty_list(COMMA, IDENT); SEMICOLON
-    { { kind = Output; names } }
+  | INPUT; signals = separated_nonempty_list(COMMA, signal_decl); SEMICOLON
+    { { kind = Input; signals } }
+  | OUTPUT; signals = separated_nonempty_list(COMMA, signal_decl); SEMICOLON
+    { { kind = Output; signals } }
 
 bool_expr:
   | e = bool_or { e }
@@ -146,6 +204,14 @@ atomic:
     { mk $startpos $endpos (Emit signal) }
   | SUSTAIN; signal = IDENT
     { sustain $startpos $endpos signal }
+
+  (* Data statements *)
+  | EMIT; name = IDENT; LPAREN; e = data_expr; RPAREN
+    { mk $startpos $endpos (EmitValue (name, e)) }
+  | IF; e = data_expr; THEN; yes = statement; END; option(IF)
+    { mk $startpos $endpos (If (e, yes, mk $endpos $endpos Nothing)) }
+  |  IF; e = data_expr; THEN; yes = statement; ELSE; no = statement; END; option(IF)
+    { mk $startpos $endpos (If (e, yes, no)) }
 
   (* Await statements *)
   | AWAIT; signal = signal_expr

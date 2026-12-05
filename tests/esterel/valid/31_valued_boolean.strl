@@ -1,0 +1,18 @@
+module ValuedBoolean:
+  output S : boolean;
+  output O;
+
+  ensures present_s: S;
+  ensures absent_o: not O;
+  ensures false_value: [not ?S];
+
+  loop
+    emit S(false);
+
+    if ?S then
+      emit O
+    end if;
+
+    pause
+  end loop
+end module
