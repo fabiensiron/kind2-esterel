@@ -1,5 +1,6 @@
 %{
 open EsterelAst
+open EsterelDesugar
 
 let mk start_pos end_pos desc = statement start_pos end_pos desc
 %}
