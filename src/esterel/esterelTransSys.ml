@@ -166,6 +166,10 @@ let add_completion ctx ctrl result =
   let guard = T.mk_not (T.mk_and [ctrl.go; result.sel]) in
   ctx.invariants <- IG.add_completion ~guard ctx.invariants result.k
 
+let add_emission_exclusion ctx name conditions =
+  let invs, term = IG.add_emission_exclusion ctx.invariants ~name conditions in
+  ctx.invariants <- invs; term
+
 (* ************************************************************************** *)
 (*                            Synchronizer                                    *)
 (* ************************************************************************** *)
@@ -688,7 +692,7 @@ and compile_run (ctx: context) (env: env) (ctrl: control) inst : result =
 (*                             Build Transition System                        *)
 (* ************************************************************************** *)
 
-let compile_output env name =
+let compile_output ctx env name =
   let signal = find_signal env name in
   let emissions = !(signal.emissions) in
   let conditions = List.map (fun e -> e.condition) emissions in
@@ -696,6 +700,7 @@ let compile_output env name =
   match signal.value with
   | None -> [presence_eq]
   | Some value ->
+    let single = add_emission_exclusion ctx name conditions in
     (* TODO: add invariant check over valued emission uniqueness *)
     let value_constraints =
       List.map
@@ -703,10 +708,7 @@ let compile_output env name =
            match emission.payload with
            | None -> unsupported ("Internal error: missing emission payload for " ^ name)
            | Some payload -> T.mk_implies [
-               T.mk_and [
-                 T.t_true ;  (* TODO: at_most_one conditions *)
-                 emission.condition
-               ] ;
+               T.mk_and [ single ; emission.condition ] ;
                T.mk_eq [ value.term ; payload ]
              ])
         emissions
@@ -722,7 +724,7 @@ let combinatorial_equations ctx env outputs =
   in
   let signal_equations =
     outputs
-    |> List.map (fun (name, _) -> compile_output env name)
+    |> List.map (fun (name, _) -> compile_output ctx env name)
   in
   equations @ List.concat signal_equations
 

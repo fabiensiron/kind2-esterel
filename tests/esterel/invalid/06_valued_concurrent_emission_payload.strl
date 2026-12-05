@@ -1,0 +1,10 @@
+module IdenticalEmissions:
+  output S : integer;
+
+  [
+    emit S(1)
+    ||
+    emit S(1)
+  ];
+  halt
+end module

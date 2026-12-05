@@ -1,0 +1,10 @@
+module EmissionConflict:
+  output S : integer;
+
+  [
+    emit S(1)
+    ||
+    emit S(2)
+  ];
+  halt
+end module
