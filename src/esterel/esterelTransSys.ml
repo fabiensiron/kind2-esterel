@@ -26,7 +26,7 @@ type equation = {
 
 type register = {
   state : SV.t ;
-  init  : T.t ;
+  init  : T.t option ;
   next  : T.t ;
 }
 
@@ -41,8 +41,9 @@ type context = {
 }
 
 type signal_value = {
-  ty : Ast.data_type ;
-  term : T.t ;
+  ty       : Ast.data_type ;
+  term     : T.t ;
+  previous : T.t ;
 }
 
 type emission = {
@@ -224,6 +225,7 @@ let bind_signals env (m : Ast.module_decl) renamings =
       (fun (_, (s : Ast.signal_decl)) -> s.name)
       ports
   in
+
   let bindings =
     List.fold_left
       (fun bindings (formal, actual) ->
@@ -231,6 +233,7 @@ let bind_signals env (m : Ast.module_decl) renamings =
            unsupported (Printf.sprintf "Unknown interface signal: %s.%s" m.name formal);
          if List.mem_assoc formal bindings then
            unsupported (Printf.sprintf "Duplicate signal renaming: %s" formal);
+
          (formal, actual)::bindings
       )
       [] renamings
@@ -247,12 +250,16 @@ let bind_signals env (m : Ast.module_decl) renamings =
          unsupported (
            Printf.sprintf
              "Incompatible signal types: %s.%s and %s"
-             m.name formal.name actual_name
-         );
+             m.name formal.name actual_name);
+       if Option.is_some formal.init then
+         unsupported (
+           Printf.sprintf
+             "Initializers in instantiated module interfaces \
+              are not yet supported: %s.%s"
+             m.name formal.name);
        if kind = Ast.Output && actual.is_input then
          unsupported (
-           "Cannot bind output to input signal: " ^ actual_name
-         );
+           "Cannot bind output to input signal: " ^ actual_name);
        let bound_signal = {
          actual with is_input = actual.is_input || kind = Ast.Input
        }
@@ -335,6 +342,12 @@ let rec has_instantaneous_loop (tmap : int TMap.t) p =
 (*                         Compilation of Data Expressions                    *)
 (* ************************************************************************** *)
 
+let rec is_constant_data = function
+  | Ast.EInt _ | Ast.EBool _ -> true
+  | Ast.EValue _ -> false
+  | Ast.EUnary (_, e) -> is_constant_data e
+  | Ast.EBinary (_, lhs, rhs) -> is_constant_data lhs && is_constant_data rhs
+
 let rec compile_data_value env name =
   let s = find_signal env name in
   match s.value with
@@ -389,6 +402,16 @@ let compile_data_bool env expr =
   expect_type Ast.TBool ty;
   term
 
+let compile_initializer name ty = function
+  | None -> None
+  | Some expr ->
+    if not (is_constant_data expr) then
+      unsupported ("Non-constant initializer for signal: " ^ name);
+    let env = { signals = [] ; traps = TMap.empty ; } in
+    let actual_ty, term = compile_data env expr in
+    expect_type ty actual_ty;
+    Some term
+
 (* ************************************************************************** *)
 (*                         Compilation of Properties                          *)
 (* ************************************************************************** *)
@@ -417,7 +440,7 @@ let rec compile_pre ctx env name =
   (* TODO: not correct in suspension, or schizophrenia scenarios *)
   let signal = find_signal env name in
   let state = SV.mk_state_var (fresh_name ctx "pre") ctx.scope Type.t_bool in
-  add_register ctx ~init:T.t_false ~state ~next:signal.presence;
+  add_register ctx ~init:(Some T.t_false) ~state ~next:signal.presence;
   current state
 
 and compile_bool ctx env = function
@@ -495,7 +518,7 @@ and compile_pause (ctx: context) (env: env) (ctrl: control) p : result =
       ]
     ]
   in
-  add_register ctx ~init:T.t_false ~state ~next;
+  add_register ctx ~init:(Some T.t_false) ~state ~next;
   let r = result env ~code:1 ~value:ctrl.go in
   r.k.(0) <- T.mk_and [ ctrl.res ; sel ];
   { r with sel }
@@ -702,6 +725,11 @@ let compile_output ctx env name =
   | Some value ->
     let single = add_emission_exclusion ctx name conditions in
     (* TODO: add invariant check over valued emission uniqueness *)
+    let retention = T.mk_implies [
+        T.mk_not signal.presence ;
+        T.mk_eq [ value.term ; value.previous ]
+      ]
+    in
     let value_constraints =
       List.map
         (fun emission ->
@@ -713,7 +741,7 @@ let compile_output ctx env name =
              ])
         emissions
     in
-    presence_eq :: value_constraints
+    presence_eq :: retention :: value_constraints
 
 let combinatorial_equations ctx env outputs =
   let equations =
@@ -729,9 +757,10 @@ let combinatorial_equations ctx env outputs =
   equations @ List.concat signal_equations
 
 let initial_registers ctx =
-  List.map
+  List.filter_map
     (fun { init ; state ; _} ->
-       T.mk_eq [ current state ; init])
+       Option.map
+         (fun term -> T.mk_eq [ current state ; term]) init)
     ctx.registers
 
 let update_registers ctx =
@@ -778,17 +807,37 @@ let mk_predicate args =
     (List.map V.type_of_var args)
     Type.t_bool
 
-let mk_port ~is_input ~io_scope (decl : Ast.signal_decl) =
+let mk_signal_value ctx ~ty ~init ~term =
+  let state =
+    SV.mk_state_var (fresh_name ctx "memory") ctx.scope (compile_type ty)
+  in
+  add_register ctx ~init ~state ~next:term;
+  { ty ; term ; previous = current state }
+
+let mk_port ctx ~is_input ~io_scope (decl : Ast.signal_decl) =
   let presence = SV.mk_state_var ~is_input decl.name io_scope Type.t_bool in
   let value, vars =
     match decl.kind with
     | Ast.Pure -> None, [presence]
     | Ast.Valued ty ->
-      let state = SV.mk_state_var ~is_input decl.name
+      let state = SV.mk_state_var ~is_input:false decl.name
           (io_scope @ ["value"])
           (compile_type ty)
       in
-      Some { ty ; term = current state }, [ presence ; state ]
+      let init = compile_initializer decl.name ty decl.init in
+      let value = mk_signal_value ctx ~ty ~term:(current state) ~init in
+      let vars =
+        if is_input then
+          let payload = SV.mk_state_var ~is_input:true decl.name
+              (io_scope @ ["payload"])
+              (compile_type ty)
+          in
+          add_equation ctx state @@ T.mk_ite (current presence) (current payload) value.previous;
+          [presence ; state ; payload]
+        else
+          [presence ; state ]
+      in
+      Some value, vars
   in
   let signal = {
     presence = current presence ;
@@ -831,8 +880,6 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
      List.length (List.sort_uniq String.compare all_port_names) then
     unsupported "Duplicate input/output signal declaration";
 
-  let inputs = List.map (mk_port ~is_input:true ~io_scope) input_decls in
-  let outputs = List.map (mk_port ~is_input:false ~io_scope) output_decls in
   let init_flag = SV.mk_init_flag scope in
   let modules = collect_modules program in
 
@@ -845,6 +892,8 @@ let of_program (program : EsterelAst.program) : TransSys.t SubSystem.t =
     wires = [];
     invariants = IG.empty;
   } in
+  let inputs = List.map (mk_port ctxt ~is_input:true ~io_scope) input_decls in
+  let outputs = List.map (mk_port ctxt ~is_input:false ~io_scope) output_decls in
   let signals =
     List.map (fun (name,  (signal, _)) -> name, signal) (inputs @ outputs)
   in

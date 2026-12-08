@@ -1,0 +1,8 @@
+module ValuedInit:
+  output S := 42 : integer;
+
+  ensures absent: not S;
+  ensures value: [?S = 42];
+
+  halt
+end module

@@ -79,8 +79,9 @@ type signal_kind =
   | Valued of data_type
 
 type signal_decl = {
-  name : string;
-  kind : signal_kind;
+  name : string ;
+  kind : signal_kind ;
+  init : data_expr option ;
 }
 
 type port_kind = Input | Output

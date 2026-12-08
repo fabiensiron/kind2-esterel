@@ -1,0 +1,20 @@
+module ValuedInitDelayed:
+  output S := 42 : integer;
+  output Error;
+
+  ensures correct: not Error;
+
+  if ?S <> 42 then
+    emit Error
+  end if;
+
+  pause;
+  emit S(100);
+  pause;
+
+  if ?S <> 100 then
+    emit Error
+  end if;
+
+  halt
+end module

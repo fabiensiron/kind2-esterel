@@ -12,7 +12,7 @@ let mk start_pos end_pos desc = statement start_pos end_pos desc
 %token LOOP SIGNAL IN TRAP EXIT SUSPEND WHEN ABORT CASE RUN HANDLE
 %token COLON SEMICOLON COMMA LPAREN RPAREN PARALLEL LBRACKET RBRACKET
 %token ENSURES NOT AND OR PRE
-%token IF
+%token IF ASSIGN
 %token TY_INTEGER TY_BOOLEAN
 %token TRUE FALSE
 %token QUESTION
@@ -116,8 +116,10 @@ data_atom:
   | LPAREN; e = data_expr; RPAREN { e }
 
 signal_decl:
-  | name = IDENT { { name ; kind = Pure } }
-  | name = IDENT; COLON; ty = data_type { { name ; kind = Valued ty } }
+  | name = IDENT { { name ; kind = Pure ; init = None } }
+  | name = IDENT; COLON; ty = data_type { { name ; kind = Valued ty ; init = None } }
+  | name = IDENT; ASSIGN; e = data_expr; COLON; ty = data_type
+  { { name ; kind = Valued ty ; init = Some e } }
 
 port_decl:
   | INPUT; signals = separated_nonempty_list(COMMA, signal_decl); SEMICOLON

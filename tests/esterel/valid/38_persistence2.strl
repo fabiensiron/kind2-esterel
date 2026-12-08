@@ -1,0 +1,14 @@
+module MultipleValues:
+  output S : integer;
+
+  ensures correct: [?S = 10 or ?S = 20];
+
+  loop
+    emit S(10);
+    pause;
+    pause;
+    emit S(20);
+    pause;
+    pause
+  end loop
+end module

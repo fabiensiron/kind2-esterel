@@ -1,0 +1,8 @@
+module PersistentOutput:
+  output S : integer;
+
+  ensures retained: [?S = 42];
+
+  emit S(42);
+  halt
+end module

@@ -66,6 +66,7 @@ rule raw_token = parse
   | "/*" { comment lexbuf; raw_token lexbuf }
   | "||" { PARALLEL }
   | "=>" { IMPLIES }
+  | ":=" { ASSIGN }
   | "#"  { HASH }
   | "/"  { SLASH }
   | "+"  { PLUS }
